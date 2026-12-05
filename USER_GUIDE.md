@@ -1,6 +1,6 @@
 # OpenLauncher Custom — User Guide & Reference
 
-**Version covered: 0.9.179 (versionCode 179)**
+**Version covered: 0.9.258 (versionCode 258)**
 
 A launcher built for Android car head units (PX30 "NaviRadio" rigs, FYT/Microntek and similar). It replaces the stock launcher with a fully customisable dashboard: widgets on a grid, live GPS/telemetry, media control, hardware-radio mirroring, OBD2 telemetry, an audio spectrum, per-driver profiles, and a floating quick-controls panel — designed to be operated with one finger while driving.
 
@@ -25,7 +25,7 @@ Every permission can be granted or re-checked later in **Settings → Permission
 - **Header** — edit (✏️) button enters *edit mode*; the vehicle name is tappable and opens the **driver profile picker** (see §7). The title itself is smart: it shows the **active driver's name**, unless the car has been renamed from the default "MY CAR" (Settings → Vehicle & OBD → Vehicle Name), in which case it shows the car name. Right after a profile switch, the driver name flashes for 5 seconds before this rule kicks in.
 - **Four pages (2×2 grid)** — swipe left/right to move within a row (1↔2, 3↔4), up/down to move within a column (1↔3, 2↔4); no diagonal jumps. Tap the 2×2 page-dot grid to jump directly. The last-used page is remembered and restored on launch. Each page has its own widget layout **and** its own per-page widget settings (shortcuts, clock style, spectrum, weather forecast, etc.).
 - **Sidebar (menu bar)** — can be on the left, right or bottom (Settings → Display → Sidebar). Contains:
-  - **Shortcut slots** — tap to launch the assigned app; **long-press** for the action sheet (Open app / Change app / Customize icon / Remove); **drag** to reorder; an empty slot opens the unified app picker on tap.
+  - **Shortcut slots** — tap to launch the assigned app; **long-press** for the action sheet (Open app / Change app / Customize icon / Remove); **drag** to reorder; an empty slot opens the unified app picker on tap. A slot can also be a **Screen jump** (A/B/C/D) instead of an app — and a Screen-jump slot gets one extra row in its action sheet: **RADIO AUDIO ON**. Turn it on and that single button both switches to the screen **and** asks the head unit to bring the radio's sound in, so parking on the radio page with sound takes one tap instead of three. It is a request, never a toggle — pressing it repeatedly can never silence the radio. It's only offered on Screen-jump slots.
   - **Nav buttons** — Apps, Settings, Home.
 - **Edit mode** (✏️ icon):
   - **Drag** widgets to move them, drag the bottom-right corner to resize.
@@ -55,6 +55,7 @@ Every permission can be granted or re-checked later in **Settings → Permission
 | Network Speed | Upload/download speed |
 | Spectrum | Live audio spectrum visualizer (with Automatic Gain Control for stable levels) |
 | Map | Live map with position — Google or OSM tiles (see Maps settings). Chips: map type + traffic (Google) or OSM badge; **SEARCH** chip (online only) finds places and can navigate; zoom buttons + recenter; drag to browse (recenter resumes follow). An **OFFLINE** badge appears when there is no internet — the widget then serves cached OSM tiles only |
+| Radio | **NWD head-unit tuner control** — FM only (AM shows a "Return to FM" state). Live frequency + RDS (station name, PTY, radio text), stereo dot, DX/LOC seek chip, audio-routing chip (audio is always user-controlled — see "The AUDIO chip" below), seek/step buttons, drag-to-tune bar and your own preset strip (long-press a preset to save the live station; images come from a folder you pick in Radio Settings). Only appears on NWD/Qualcomm units and only while **Settings → Launcher → Head-Unit Radio (NWD)** is enabled |
 
 Widgets can be added on **each page independently** (the same widget can exist on both pages with different content — see Widget Content below).
 
@@ -136,9 +137,27 @@ Each subcategory (section) has its **own colour** shown as a left-edge bar, and 
 
 ## 5. Media, radio & OBD
 
-- **Now Playing** mirrors the active Android media session (Spotify, Radio apps, local players…) with playback controls and album-art background. Tap the track title to open the source app.
+- **Now Playing** mirrors the active Android media session (Spotify, Radio apps, local players…) with playback controls and album-art background. Tap the track title to open the source app. When the **embedded NWD tuner** is running, the RADIO tab drives that tuner directly (a **●** on the RADIO chip means the tuner currently owns the audio).
 - **Radio deck**: if your unit exposes a hardware radio (auto-detected, e.g. szchoiceway/Microntek MCU), the deck mirrors FM/AM — band chips, seek, presets, frequency display. A "station change" glass popup can be enabled from the Now Playing widget's long-press menu. Otherwise you can assign a radio app, or leave it on AUTO-DETECT.
 - **OBD2**: pair an ELM327 Bluetooth adapter (Vehicle & OBD → OBD2 Bluetooth Adapter) to get live engine sensors in the OBD widget.
+
+### The AUDIO chip (radio audio routing) — and the two different "mutes"
+
+There are **two** things on screen that look like a mute, and they do completely different jobs:
+
+| Control | Where | What it actually does |
+|---|---|---|
+| **AUDIO ON / AUDIO OFF** chip | RADIO widget strip, RADIO MINI, Now Playing → RADIO tab | Tells the head unit's radio chip whether its sound is allowed through to the speakers (the MCU "audio source"). It is **not** a volume control — it does not change the volume level. |
+| **MUTE / MUTED** key | VOLUME widget, Quick Actions, floating panel | Ordinary volume mute: silences the current audio at the current volume and restores it on the next tap. |
+
+The AUDIO chip **always shows the current state, never the action**:
+
+- **AUDIO ON** (bright) — the unit is feeding radio sound to the speakers right now.
+- **AUDIO OFF** (dim) — the radio is tuned but its sound is not being routed.
+
+**Tap** = toggle it. Tapping a bright AUDIO ON hands the audio source back (radio goes quiet, e.g. to let another app play); tapping a dim AUDIO OFF requests it back.
+
+**Long-press** = force a fresh "bring the radio audio in" request, *even if the chip already says AUDIO ON*. Use this when the tuner is playing but you hear nothing, or when the unit is slow to switch audio by itself: one long press re-sends the request immediately instead of waiting for the head unit to route audio on its own. On the emulator/simulated tuner the chip updates after ~0.9 s because the app re-reads the unit's real source state, so a press can take a moment to show up.
 
 ---
 
@@ -184,7 +203,7 @@ The trip widget is a manual session meter (does **not** survive launcher restart
 ## 9. Diagnostics, calibration & recovery
 
 - **System Status** (Settings → Maintenance): live permissions, sensors, network, screen info — with a **Save Status Report** export.
-- **Volume Calibration**: a mute-probe wizard that finds which volume channel your head unit responds to (TEST → listen for the ~1.5 s mute → confirm). Includes a **Knob Sniffer** that logs Settings keys/broadcasts while you turn the physical knob.
+- **Volume Calibration**: test or select the head unit’s volume protocol, including the G5 factory volume service. Open **Volume Probe** on this screen to compare readings before and after a command. **Knob Sniffer** logs Settings keys and broadcasts as you use the physical knob.
 - **Restart Launcher** (Settings → Launcher → Recovery) — last line of defence for runtime issues.
 - **Backup & Restore** — export/import the complete configuration as JSON.
 
@@ -209,7 +228,7 @@ Receive messages on the head unit from a **Telegram bot** — no phone number, n
 
 - **Speed-tinted vehicle name** — the name in the header changes color with speed (green ≥ 50, orange ≥ 100, red ≥ 120 km/h).
 - **Speedometer test boost** — **triple-tap** the speedometer widget: it adds **+10 km/h** to the indicated speed, **holds for 500 ms** so you can read it, then falls back at **20 km/h per second**. Works in all three speedometer modes (dial, digital, animals) to test the display while stationary.
-- **Retro 80s LCD theme** — long-press the version line at the bottom of Settings (*"v0.9.179 • Original by David Lam…"*) to toggle a phosphor-green CRT theme: scanlines, flicker, IBM VGA font, DSEG14 digits. Long-press again to return to normal.
+- **Retro 80s LCD theme** — long-press the version line at the bottom of Settings (*"v0.9.87 • Original by David Lam…"*) to toggle a phosphor-green CRT theme: scanlines, flicker, IBM VGA font, DSEG14 digits. Long-press again to return to normal.
 - **Trip accel simulation** — tap the speed readout in the 0–100 mode (see §8).
 
 ---
@@ -241,6 +260,171 @@ The map widget has a **SEARCH** chip — it appears **only while the device is o
 
 ## 13. Version history (recent)
 
+- **0.9.258** — Three field fixes.
+  *Car animation* — the moving car now drives **inside the header**, one pass: it sets off from the exact spot and height where the resting car sits (right after the vehicle name) and finishes at the network icons. It no longer sweeps across the middle of the screen twice.
+  *Radio tune ruler* — much bolder: a thicker main line, longer ticks, larger tick labels and a larger, thicker needle + frequency readout. Nothing above or below it moves.
+  *Now Playing → RADIO* — the deck now shrinks with the tile: the chevrons and the frequency scale down, and the step chevrons drop away on narrow tiles, so nothing is clipped off the right edge any more.
+
+- **0.9.257** — Fixed **overlapping controls in the Now Playing widget's RADIO tab**: the PLAYER / RADIO source tabs were drawn on top of the radio deck's own chip strip (the DX / AUDIO ON chips). The deck now starts below the source tabs, so nothing overlaps at any tile size. The "live audio" marker moved from a `●` in front of the RADIO label (which widened the chip and made the collision worse) to a small dot in the chip's corner.
+
+- **0.9.256** — **Screen-jump sidebar shortcuts can now request radio audio too.** Long-press a Screen A/B/C/D shortcut → new **RADIO AUDIO ON** row. With it on, one tap on that slot switches to the screen *and* asks the head unit to bring the radio's sound in — no more tapping the sidebar, then the radio widget's AUDIO chip. It sends a one-way request (never a toggle), so repeat presses are safe, and it's deliberately offered **only** on Screen-jump slots. See §2, sidebar shortcut slots.
+
+- **0.9.255** — The radio **AUDIO chip no longer says "MUTE"**: it now reads **AUDIO ON / AUDIO OFF** and always describes the current state, so it can't be mistaken for a volume mute. **Long-press it to force a fresh "bring the radio audio in" request** even when it already reads AUDIO ON — that skips waiting for the head unit to route audio by itself when the tuner is playing but you hear nothing. See §5, "The AUDIO chip".
+
+- **0.9.254** — Field-report sweep.
+  *Map* — opens at a usable zoom instead of the whole planet (the camera is now seated as soon as the map is ready, from the cached position when there is no live fix yet), and the "swings back to a previous position for a fraction of a second" jitter is gone: a location fix that is a replay of an old one, or that implies an impossible jump, is now discarded, and the camera gets a single update per fix instead of two competing animations.
+  *Speed animals* — the sprite no longer flickers between neighbours when the vehicle cruises right on a tier boundary: the speed is smoothed and a new animal has to hold for a moment before the sprite changes.
+  *Radio* — the manual tune ruler is roughly 1.5× taller (its seek/step chevrons scale with it), the preset tiles are ~18% taller, and the controls above them move up to make room.
+  *Now Playing* — the RADIO tab now drives the **embedded** tuner automatically; it no longer tells you to "open your radio app" while the head unit is already playing through the embedded tuner, and a live dot on the RADIO chip shows when the tuner actually owns the audio.
+  *Constellation wallpaper* — roughly twice the dots, each noticeably larger, with longer links so the network still reads as one effect.
+
+- **0.9.253** — Emulator preset recall fixed: tapping a preset that is linked to the head unit's hardware memory bank (slots 1–6) used to jump to the **simulated tuner's demo bank** instead of the frequency printed on the tile — on the emulator, where there is no real tuner, the six tiles therefore appeared to "randomise" after every restart. The simulated tuner now follows the launcher's own preset frequency and mirrors it into its bank, so the tile, the tuned frequency and the station logo always agree. Real G5 units are unchanged: the tuner's bank stays authoritative and the launcher keeps it in step through Save and Sync Bank.
+
+- **0.9.252** — Station-image matching hardened: a short frequency token (e.g. `107` for 107.00) could match the `107` inside `107.3 Blue Space.png` and leak `3 Blue Space` into the title. A decimal point now counts as part of the number, so 107.00 no longer matches 107.3 (and 88.00 no longer matches 88.5), while correct matches like 107.3 → "Blue Space" still resolve.
+
+- **0.9.251** — Radio widget space fix: the height budget now **fills the tile** (no more dead space under the presets), the **Manual Tune Bar** can grow back to ~96dp (taller ruler, bigger tick labels and a clearly legible frequency), and the hero takes the remainder. The station logo stays independently resizable via Hero Logo Size.
+
+- **0.9.250** — Restored the **Manual Tune Bar**: the hero row was reserving too much fixed height and pushing the drag-to-tune ruler out of the budget. The hero row is now 54dp (enough for the station name, with the logo still able to grow via the Hero Logo Size control), so the tune bar appears again on smaller tiles.
+
+- **0.9.249** — Fixed a crash on short radio tiles: the hero-row height math could hit an empty range (min 60dp > max 54dp) and throw, crashing the launcher. The hero row now degrades gracefully on very small tiles.
+
+- **0.9.248** — Band-change sync: after switching band (FM1/FM2/FM3), the launcher now re-reads the current frequency and the new band's hardware bank, so the widget's band view and the steering-wheel recall stay locked to the band the tuner actually landed on.
+
+- **0.9.247** — Preset highlight refinement: the sticky bank "anchor" is now shown by the **dot only** (the border no longer stays lit after you tune away), and the tile **border** now lights only on the preset matching the live frequency — whether that frequency came from a recall, seek, or manual tune.
+
+- **0.9.246** — Release-readiness hardening pass: fixed a reconnect bug (a radio-service crash no longer leaves the tuner permanently stuck — it now auto-rebinds with bounded retries); fixed the hardware bank sync so empty preset slots no longer shift other stations into the wrong slots; fixed FM tuning being silently disabled when the unit doesn't report an AM bounds point; fixed a profile-switch race that could lose a snapshot on rapid switching; aligned the mini hero name with the full widget; shared the Area 2/Area 3 logo folders across profiles when "Sync Presets" is on; plus minor consistency and dead-code cleanups.
+
+- **0.9.245** — Layout stability: the radio widget's hero row now has a **fixed height** whether or not a station logo is present (and however big the logo is), so the tune ruler and preset tiles no longer resize or reposition when switching between logos on/off. The Hero Logo Size slider only scales the logo image itself. Verified: element bounds are identical with logos on vs off.
+
+- **0.9.244** — Preset bank dots polish: moved from top-right to **middle-right** (no overlap with the frequency), the **active bank slot** (last recalled preset) now lights up in the accent colour and stays lit after a manual tune as the steering-wheel anchor, and the preset border/highlight now also follows the hardware-bank selection.
+
+- **0.9.243** — **Logo areas**: the radio widgets now support **3 station-logo areas** (Home + Area 2 + Area 3) plus a **No Logos** (text-only) mode. A small area chip (left of the DX button) cycles the area on **long-press** (a short press just tells you to long-press), and RADIO SETTINGS lets you assign a folder to each area. In No-logos mode, the hero and presets show text only.
+
+- **0.9.242** — Hero logo "trick": the inline logo now renders with `requiredSize` and is lifted above the tune row/presets, so it bypasses the layout height cap entirely and can actually be made much larger. The **Hero Logo Size** slider now scales it up to ~280dp.
+
+- **0.9.241** — Fixed the hero logo size control: the inline logo was being silently clamped by the hero row's height, so the slider barely changed anything. The widget now allocates space **hero-first**, so the inline logo genuinely grows with the slider (the tune row and presets give up the room).
+
+- **0.9.240** — Hero logo fixes: the logo is back at its original inline position and can now actually be made larger there (raised the size cap). The big dimmed logo is now an optional **Logo in Background** toggle in RADIO SETTINGS and RADIO MINI SETTINGS (off by default), available on both widgets.
+
+- **0.9.239** — The RADIO station logo is now a large, dimmed **background layer behind the controls** (instead of a small inline icon), so it can be much bigger without disturbing the layout. The **Hero Logo Size** slider now scales that background from 1× up to 3× the tile.
+
+- **0.9.238** — Two radio-image improvements: (1) a **Hero Logo Size** control in RADIO SETTINGS and RADIO MINI SETTINGS scales the station logo; (2) the Station Images folder now understands optional subfolders — preset buttons load from a `Full` / `Center` / `Left` subfolder matching the preset style (falling back to the root when a subfolder is missing), while the hero logo always loads from the root folder.
+
+- **0.9.237** — Added **Sync Presets Across Profiles** (RADIO SETTINGS): turn it on and all four drivers share the same radio presets — FM1/FM2/FM3 stations, the station-image folder and the preset count — so you configure the stations once instead of re-doing them per profile. Off keeps each driver's own stations.
+
+- **0.9.236** — Now Playing widget NWD takeover: a new **Control NWD Radio** toggle in NOW PLAYING SETTINGS (shown only when the NWD tuner is enabled) makes the widget's RADIO tab drive the head-unit tuner directly — live frequency, station name, band strip, and seek/step chevrons — instead of the older media-session radio mirror.
+
+- **0.9.235** — Full RADIO widget rework: bigger hero text and station logo (the logo now appears on narrower tiles), bigger seek/step/hybrid chevrons, and new font-size controls (**Hero Size / Frequency Size / RDS Text Size**) in RADIO SETTINGS.
+
+- **0.9.234** — RADIO MINI deep customization: a **SIZE PRESETS** section lets you pick any footprint (1×1 … 3×3) and set each zone to **Auto / On / Off** for exactly that size (with a per-size reset), on top of the global toggles. Also added independent mini colours (Border / Hero / Frequency / Presets) and a Hero font picker.
+
+- **0.9.233** — **RADIO MINI** is now a real modular widget (long-press → **RADIO MINI SETTINGS**): toggle each zone independently (Frequency, FM indicator, Hero name, Hero logo, Presets, Tune controls, Tune bar, RDS text), pick the tune-button style (Separate / Hybrid / Off), scale the Hero and Frequency text, and choose the preset logo style. Zones **auto-hide** when the tile is too small instead of clipping, and it shares the exact same presets / station images / hardware bank as the full RADIO widget.
+
+- **0.9.232** — Laid the foundation for a second radio widget: a new **RADIO MINI** entry now appears in the widget library (gated by the same "Enable NWD Tuner" switch). It currently mirrors the full RADIO widget and shares the exact same presets, station images and hardware bank, ready to be sized from 1×1 up to 3×3. The radio sub-components were refactored to be shared between the two widgets (no visual change yet).
+
+- **0.9.231** — Radio widget control polish: (1) the **Copy Screen** dialog is now a compact dropdown-based panel (From/To profile + screen dropdowns instead of the four chip grids) with a clear confirmation banner — copying never switches the active driver, and the banner confirms "still on <driver>"; (2) new **Hybrid Tune Buttons** toggle merges the step + seek chevrons into one pair — tap to fine-step, long-press to seek; (3) all step/seek/hybrid chevrons now shrink slightly when pressed (springy press feedback); (4) preset tiles flash a colour overlay ripple when tapped; (5) the active-profile chips are smaller (matched to the import/export selector); (6) the boot "connecting" scan animation runs at half speed.
+
+- **0.9.230** — Fixed a boot-time image race: station logos and the wallpaper now auto-retry for a few seconds after startup, so they appear even when the SAF folder permission / storage isn't ready immediately after a restart.
+
+- **0.9.229** — Added a tuner "connecting" state: while the tuner settles after boot the hero shows "Open Launcher Radio", the seek pin scans left↔right, the frequency reads "Wait", and the RDS line says "Please wait for radio tuner to get connected" — then the pin glides to the real frequency once data arrives.
+
+- **0.9.228** — Visual polish: the frequency readout under the tuning pin sits lower (tick labels raised), the RDS station-name line is now always reserved (no control jump) and lowered 10 dp, and the hardware-synced preset dots are blue and larger.
+
+- **0.9.227** — Presets are now stored **per FM band** (FM1/FM2/FM3 each keep their own list), so switching band shows that band's presets instead of FM1's. Reordering presets now mirrors the new order into the tuner's bank (steering wheel follows the launcher).
+
+- **0.9.226** — Fixed the hardware-save path (Replace now also writes the tuner bank — previously only the launcher preset updated), replaced the band "loop" with a single reliable **BAND** cycle button, and fixed the AUDIO button so it always re-fires the source broadcast and clears its stale request state when another player takes over.
+
+- **0.9.225** — Fixed FM band switching: the vendor service has no direct "set band" call, so the FM1/FM2/FM3 chips now cycle `changeBand()` until the requested band is reached (skipping AM). Preset saves now read the bank back to verify the write, and the bank is refreshed on connect.
+
+- **0.9.224** — Hardware tuner integration (phase 1): the FM1/FM2/FM3 band chips are now tappable to switch bands, presets 1–6 are mirrored to the tuner's memory bank on save (and recalled from it), those slots show a dot (steering-wheel reachable), and the Diagnostics report now includes a full NWD tuner snapshot (band, station, preset bank, current slot).
+
+- **0.9.223** — Added per-profile **Lock** (Settings → Profiles): a locked driver can't be edited or overwritten by screen copies/imports. Locked profiles show a padlock in the profile selector, and any blocked change raises a toast explaining how to unlock.
+
+- **0.9.222** — Fixed the Reorder Presets list so it shows the resolved station names (folder-logo filename / manual name), not empty labels, and moved the entry to the end of RADIO SETTINGS under the preset editor.
+
+- **0.9.221** — Added **Reorder Presets** to RADIO SETTINGS: a list of the current station presets with ▲▼ arrows, so favourites can be moved into the first slots (which will later sync to the hardware bank for steering-wheel control).
+
+- **0.9.220** — Compacted the "Head-Unit Radio (NWD)" settings to a single row (detection status now sits in one line under "Enable NWD Tuner", and the separate "Unit Detected" row is gone). Also shortened the "Export / Import Profile" description so it no longer wraps and inflates the row height on narrow screens.
+
+- **0.9.219** — The volume widget now has a dedicated vertical layout for tall narrow tiles (1×2 / 1×3): the horizontal level bar is removed and the buttons stack vertically (UP / MUTE / DOWN) to fill the full height, with a compact percentage readout on top.
+
+- **0.9.218** — Fixed a copy bug: copying a screen into a profile that had been used before wrote to the wrong store (it overwrote the live profile and skipped the target's snapshot), so the copy appeared to do nothing. Copies now always land in the target profile's own storage.
+
+- **0.9.217** — Two new screen-management tools under Settings → Profiles: **Reorder Screens** (move Screen A/B/C/D up or down — shortcuts and auto-switch keep pointing at the same positions) and **Copy Screens** (copy one screen — or all four — from one driver profile to another, replacing only the target screen while leaving everything else intact).
+
+- **0.9.216** — The bold frequency readout under the tuning pin is moved further down — as low as it fits on the ruler without clipping its digits (clear of the tick frequencies).
+
+- **0.9.215** — (intermediate build, superseded by 0.9.216)
+
+- **0.9.214** — Radio widget polish after field-testing on the G5: the station-name (PS) line sits lower (clear of the FM buttons), the radio-text (RT) bar sits higher with a gap from the presets equal to its own height, the frequency needle is longer and the bold frequency readout now sits below the ruler's tick frequencies, the seek/step chevrons are nudged to align with the ruler's horizontal line, and the DX/AUDIO/FM/ST indicators plus the genre (PTY) text are ~30% larger (genre now leaves a small gap from the ST chip).
+
+- **0.9.213** — Added a third preset-logo style: **Left** (logo on the left at ~80% height, name/frequency text to its right). The three styles are now: **Full / Centre / Left** (RADIO SETTINGS → Preset Logo Style).
+
+- **0.9.212** — Preset editor now shows the real preset values (name + frequency fields refresh correctly, and the image square shows the folder-matched logo). The **LIVE** button now populates the edit fields with the live station's name/frequency.
+
+- **0.9.211** — Preset count is now a strict choice: **4 / 5 / 6** on one line, **8 / 10 / 12** on two lines (no in-between values, so no blank tiles).
+
+- **0.9.210** — Reworked the RDS text handling and several fixes. **CLEAR** on a preset now also clears its image. **Screen-switch shortcuts** now jump to the target screen even from Settings/Apps. The **soft keyboard is hidden** when the launcher resumes. The **hero no longer falls back to RDS PS** (it shows only the preset/logo name, or the frequency). The **radio-text (RT) bar is always reserved** (fixed height, no more control-jump), has constant padding, and the broken edge-fade is removed. Added a separate **"Station Name (PS)" font picker** (Hero / PS / RT each have their own font). Long-press on any preset now always opens **Edit / Replace**. Added a first-run **audio retry + log** for the silent enable failure.
+
+- **0.9.209** — The Android back button no longer causes a home-screen reload flicker: back still returns to the home screen from sub-screens, but on the home screen it is now consumed (does nothing) instead of letting the system re-launch the launcher.
+
+- **0.9.208** — Fixed sidebar **screen-switch shortcuts**: tapping one now jumps to its screen instead of opening the "no app assigned" picker. Restored the chevron order to `« ‹ …ruler… › »` (seek at the edge, step just inside).
+
+- **0.9.207** — (internal) chevron order / sidebar page-index migration.
+
+- **0.9.206** — Step chevrons sit tight at the edges (smaller), giving the frequency bar more width. When the frequency bar is hidden, the frequency label is centred in its place.
+
+- **0.9.205** — The ruler's frequency label now sits just below the bottom end of the pin (needle), so the pin reads like an arrow pointing at its value.
+
+- **0.9.204** — The hero **name + logo are now centred as a group** (with a small gap) instead of snapping to the edges; when there's no logo the name/frequency is centred on its own.
+
+- **0.9.203** — Radio widget (big batch). (1) **Long-press a set preset → Edit / Replace**; Edit opens the editor (now with a **frequency text entry** plus name & image), Replace saves the live station. (2) **Preset logo display option** — full-face cover or a centred 60% icon with text in the border. (3) **Hero is now `TEXT [Logo]` side by side**, huge bold name (frequency if no name). (4) **Presets split evenly** across two rows (8→4+4, 10→5+5, 12→6+6). (5) **RDS text** below the chevrons, smaller, selectable font, padded to the ruler width, faded at the edges. (6) The **RDS PS name ("LAUNCHER FM") moved under the FM1/FM2/FM3/ST strip**. (7) **Hero + RDS font selection** (Nova Square, Bungee, Changa One, Chango, Jockey One, Righteous, Roboto, Bitcount…). (8) **Preset text colour follows the hero colour**. (9) The **ruler frequency label follows the pin**, under the pin. (10) **Sidebar shortcuts can switch to a specific screen** (A/B/C/D). All the new fonts are also available in the general interface font picker.
+
+- **0.9.202** — Moved the **genre (PTY) label right after the ST stereo indicator** in the top strip, and moved the **RDS radio text to a line below the chevrons** (between the tune row and the presets), at a larger size (font-choice option to come later).
+
+- **0.9.201** — The tune-ruler pin is now all red: the vertical needle line is red and the ball on top is a darker red.
+
+- **0.9.200** — **Renaming a preset now overrides the auto name** from the logo file name (previously the logo name always won). Also fixed the **preset-name text field**: typing no longer inserts characters after the cursor (the field now keeps its own cursor state).
+
+- **0.9.199** — The hero now takes the station name from the **preset's logo** (or the preset name) when that station is tuned, matching the preset button — it previously fell back to the RDS name while the button showed the logo name.
+
+- **0.9.198** — Radio widget. Added a **Preset Labels** toggle (RADIO SETTINGS): turn it off to show preset logos with no name/frequency overlay. The **seek/step chevrons are now real icons**, fixing their alignment (they were drifting to one side and were vertically uneven).
+
+- **0.9.197** — Preset buttons now take their **name from the logo file name** when a logo is matched by frequency (e.g. `969 Rock FM.png` → "Rock FM"). The RDS-captured name is only used when there is no matched logo.
+
+- **0.9.196** — Radio widget polish. The **station logo is now big and centred** (with the station name + frequency beneath it) when the tile is large enough; it no longer sits in a corner. The **seek/step arrows are about double the size and bolder** (SEEK double chevron « », STEP single ‹ ›). The **tune ruler's horizontal line is thicker**.
+
+- **0.9.195** — Radio widget layout tuning. **Seek/step are now frameless arrows on the outer edges with the tune ruler between them** (SEEK = double chevron « », STEP = single ‹ ›), which frees a whole row of vertical space for the presets. **Preset rows are now always the same height** (the second row used to stretch on short tiles). The **station logo moved to the right of the hero text**, lost its rounded corners and grows to fit the hero height. The **tune ruler** shows fewer ticks (0.5/1 MHz), labels every 4 MHz (no more "MHz" suffix, and no first-label collision with 87.5), and caps the needle with a **red pin ball**.
+
+- **0.9.194** — Radio widget overhaul. (1) **Station artwork matched by frequency in the file name**: choose a folder in RADIO SETTINGS → Station Images and any image whose name contains the preset frequency (e.g. `969 Rock FM.png`, `96.6 Pepper.png`, `8800 Μέντα.png`) is used for that preset and for the hero when tuned; the part of the file name *after* the number becomes the station name. The card now shows "N images · M of K tuned presets matched" so a wrong folder/name is obvious. (2) **Hero** is the bold station name (preset name → file name → RDS) with a small frequency beside it, plus the station logo when the tile is large. (3) **Presets** render up to 6 per row — 4/5/6 on one line, 8/10/12 on two lines — and grow taller when the tile has room. (4) The **tune ruler** moved above the seek/step row, gains a 2 MHz label grid, and is themed/scaled. (5) **Per-group colours**: RADIO SETTINGS → COLOURS lets you set the **Border**, **Station Name**, **Frequency** and **Presets** colours independently of the widget theme. (6) **Relocation fixed**: a widget whose id was missing from the active-widget list (the radio widget) silently ignored drag-moves; it now moves like every other widget.
+
+- **0.9.193** — Volume Calibration / Volume Probe typography corrected to match the Settings pages. The 0.9.192 screen applied the app's scale twice, so its text/controls looked oversized; it now uses the same sizes as Settings (13 sp row labels, 11 sp sublabels, 14 sp page title, 10 sp monospace captions). Layout and behaviour are unchanged — same protocol cards, TEST / USE THIS, VOLUME PROBE and RECORD 30 s actions.
+
+- **0.9.192** — Volume clean-up (no change to the working G5 route): the earlier direct Settings write returns as its own calibration option (**NWD settings write (legacy)**, id `nwd_legacy`) while the verified factory-service route keeps the existing `nwd_system` id, so saved settings and the working volume path are untouched. The volume diagnostics moved to where they belong: Volume Calibration keeps the protocol cards plus two submenu actions (**VOLUME PROBE**, **RECORD 30 s** for the session recorder), and **Volume Diagnostics** (knob sniffer + audio-layer dump) now lives in Diagnostics. All volume UI redone in the house style (scaled text sizes, bordered flat actions, card dialogs, no oversized headers), the probe dialog rebuilt to match the app's dialogs, and the widget range now follows `mcu_max_volume` live.
+
+- **0.9.191** — Volume Probe uses the same compact button style as the other actions in Volume Calibration.
+
+- **0.9.190** — Volume Calibration shows the active factory volume method on the G5 and tests it from the actual head-unit level. Volume Probe now lives inside Volume Calibration and follows its theme. The standalone recorder button was removed from Maintenance.
+
+- **0.9.189** — The G5 volume widget sends volume and mute requests to the factory service, displays the reported volume range, and follows the unit’s confirmed level and mute status. Settings → Permissions reports Android’s write-access status.
+
+- **0.9.188** — (diagnostics) VOLUME SESSION RECORDER captures volume changes during normal use and stops automatically.
+
+  1. Start audio and turn on **Log Collector** in Settings → Maintenance.
+  2. Press **RECORD VOLUME SESSION (30 s)**.
+  3. Return home and use the physical knob and volume widget naturally.
+  4. Return to Maintenance and choose **Export Debug Log**.
+
+- **0.9.187** — (diagnostics) VOLUME PROBE in Settings → Maintenance shows volume and permission readouts on open or refresh, and compares them before and after a test command. Enable Log Collector to include these comparisons in the debug export.
+
+- **0.9.186** — Fixed backup/profile-restore data loss (found by the Codex onboarding review): (1) restoring a backup **or switching driver profiles** no longer deletes the **RADIO widget** — the restore allowlist was missing `NWD_RADIO`, so the tile was silently dropped even on NWD hardware; device-gated widgets are now always kept in the saved layout and only hidden at runtime when unsupported; (2) pages 3–4 layouts are now validated on restore like pages 1–2, closing a crash path when importing an older (pre-0.9.183) backup that lacks newer layout fields. Docs corrected: the ambient particle layer is drawn in front of the dashboard (was described as "behind").
+- **0.9.185** — (hidden/debug) **RADIO widget debug override** for interface inspection on non-NWD hardware (e.g. the emulator): tap the **"Head-Unit Radio (NWD)" section header 5×** in Settings → Launcher to reveal a hidden **Debug Mode** toggle. With Debug Mode on (and the master "Enable NWD Tuner" switch on), the RADIO widget appears in the widget library on any device and runs against a **simulated tuner** (95.20 MHz, stereo, RDS, DX/LOC, audio chip) — seek/step/tune/audio/DX-LOC all respond and mutate the simulation, so every widget zone, gesture and the RADIO SETTINGS dialog can be tested without hardware. Real hardware control is never touched (simulation is only used when no vendor radio service is bound).
+
+- **0.9.184** — **Critical fix:** launching the app after upgrading from 0.9.182 or earlier crashed immediately (`NullPointerException` in `WidgetConfig.copy`, parameter `bgImageUri`). Cause: layouts saved by older versions don't contain the new `bgImageUri` field, and Gson (which bypasses Kotlin defaults) deserialized it as `null`, breaking the mandatory startup layout reconciliation. Fixed by making the field nullable and adding **Gson-migration sanitizers** applied at every JSON parse site (widget layouts for all 4 pages, per-page widget content, soundboard pads, radio presets, and the backup/profile-import path) — so fields added by any future version can no longer crash an upgrade.
+- **0.9.183** — New **widget background image**: any widget (or all widgets at once) can now show an image across its whole face, behind all controls. Long-press a widget → BACKGROUND COLOR → **BACKGROUND IMAGE** (choose / change / clear, SAF picker, persisted permission) — the image fills the tile (crop) under a light scrim so controls stay legible. The edit-mode palette dialog ("ALL WIDGETS") gets the same option, applying one image to every active widget on all four pages. Per-widget images are stored with the layout, so each page can have different images. Restore point taken at `SIDEWORK/.restorepoint_pre_widget_bgimage/` (sources + v0.9.182 APK).
+- **0.9.182** — G5 field-test polish on the RADIO widget: (1) the audio chip now works on the very first tap after boot (the enable broadcast no longer waits for the radio service to finish binding, and the chip latches optimistically instead of trusting only the MCU readback); (2) RDS radio text lives in a fixed-height slot so long/arriving text no longer shifts the controls; (3) step buttons are now always visible — the wide layout uses compact control rows and the stacked layout no longer collapses the second row to zero width, with a compact 4-button row on cramped square tiles; (4) preset tiles show name + frequency once set (slot numbers only on empty tiles); (5) RADIO SETTINGS gains a per-preset station image picker — tap the image square next to a preset name to assign any image from the station-image folder (tap a preset tile's image square, pick from the grid).
+- **0.9.181** — New **RADIO** widget: full control of the head unit's built-in NWD tuner straight from the launcher. Status strip (FM1/FM2/FM3 band, stereo dot, DX/LOC seek-sensitivity chip, AUDIO routing chip — audio is only ever changed by the user, never tied to widget visibility), big live frequency with RDS station name/PTY/radio text, seek + fine-step buttons, a drag-to-tune bar, and an **own preset strip** (long-press a tile to save the live station; station images auto-assign from a folder you pick). Adaptive layout for every tile size; AM is intentionally not offered — if the radio is switched to AM the widget shows a **RETURN TO FM** state. Long-press the widget → **RADIO SETTINGS**: show/hide each zone (presets, tune bar, RDS, seek, step), preset count (3–12), station-image folder, and per-preset name editing with LIVE/CLEAR actions. The widget only appears in the library on NWD/Qualcomm units while the master switch is on.
+- **0.9.180** — NWD radio groundwork: integrated the vendor tuner contract (AIDL service bindings, seek/tune/preset/return-to-FM commands) as an internal `launcher-module`, wired through a ViewModel-owned bridge with live tuner state (band, frequency, RDS, PTY, stereo, bounds, seek mode, audio source). Added the **Settings → Launcher → Head-Unit Radio (NWD)** master switch (off by default, device-gated — only meaningful when `com.nwd.radio.service` + `com.nwd.kernel` are present), persisted radio preferences (enabled, zone visibility, preset count, presets JSON, preset image folder) and a NWD-tuner detection line in the System Status report. Existing widgets are untouched.
 - **0.9.179** — Weather animated icon now pauses when the app isn't in the foreground (screen off / another app on top) to cut idle CPU, and resumes automatically. System Status report now includes a full VOLUME/AUDIO section (resolved protocol, level/max, mute, `canWriteSettings`, `mcu_system_volume`, `mcu_mute_state`, `mcu_volume_max/min`, `av_volume`, `getParameters`, vendor packages) for G5 volume debugging.
 - **0.9.178** — Stability: moved the weather fallback-gallery folder listing off the main thread (it was doing a synchronous storage query during composition, which could jank/ANR with large folders). Stress-tested on emulator (80+ swipes, relaunch) with no crash or launcher ANR.
 - **0.9.177** — Weather: removed the false fallback-to-gallery that happened while online. The widget was treating "weather data older than 5 minutes" as offline, but the fetch interval is ~20 min, so it kept dropping to the gallery even with a live connection. Now offline = no data / failed fetch / device actually offline only.

@@ -786,6 +786,29 @@ private fun GoogleMapContent(
         runCatching { g.setMapStyle(if (isDayMode) null else MapStyleOptions(NIGHT_STYLE_JSON)) }
     }
 
+    // Seat the camera the moment the map is ready. Google Maps opens on a
+    // whole-planet view and the camera only moved once a LIVE fix arrived — on a head
+    // unit with a cold GPS (and no internet for A-GPS) that left the tile zoomed all
+    // the way out for tens of seconds, so it "needed a manual zoom to feel like a map
+    // again". Start from the cached last-known position when there is one.
+    LaunchedEffect(googleMap) {
+        val g = googleMap ?: return@LaunchedEffect
+        if (firstFix) return@LaunchedEffect
+        runCatching {
+            val cached = location
+            if (cached != null) {
+                g.moveCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                        LatLng(cached.latitude, cached.longitude),
+                        zoomByAccuracy(cached.accuracy)
+                    )
+                )
+            } else {
+                g.moveCamera(CameraUpdateFactory.zoomTo(DEFAULT_MAP_ZOOM))
+            }
+        }
+    }
+
     LaunchedEffect(googleMap, location, bearing, autoFollow) {
         val g = googleMap ?: return@LaunchedEffect
         val loc = location ?: return@LaunchedEffect
@@ -814,17 +837,17 @@ private fun GoogleMapContent(
             positionMarker?.rotation = bearing
 
             if (autoFollow && !isGlitch) {
-                if (!firstFix) {
-                    firstFix = true
-                    g.moveCamera(CameraUpdateFactory.newLatLngZoom(pos, zoomByAccuracy(loc.accuracy)))
-                } else {
-                    g.animateCamera(CameraUpdateFactory.newLatLng(pos))
-                }
+                // ONE camera update per fix. This used to issue animateCamera(pos) and
+                // then animateCamera(pos+bearing, zoom = cameraPosition.zoom) on the
+                // same frame: the second cancelled the first and read a mid-animation
+                // zoom, which produced the visible "swing away and back" jitter.
+                val zoom = if (!firstFix) zoomByAccuracy(loc.accuracy) else g.cameraPosition.zoom
+                firstFix = true
                 g.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.builder()
                             .target(pos)
-                            .zoom(g.cameraPosition.zoom)
+                            .zoom(zoom)
                             .bearing(bearing)
                             .tilt(0f)
                             .build()
@@ -964,6 +987,26 @@ private fun OsmMapContent(
         mapView.invalidate()
     }
 
+    // osmdroid builds its projection lazily: a zoom/centre applied before the view is
+    // laid out can be clamped back to the whole-planet view, which is exactly the
+    // "starts zoomed out to the planet, needs a manual zoom" report. Seat the camera
+    // once the layout exists, from the cached position when we have one.
+    LaunchedEffect(mapView) {
+        mapView.post {
+            if (firstFix) return@post
+            val cached = location
+            if (cached != null) {
+                mapView.controller.setCenter(
+                    org.osmdroid.util.GeoPoint(cached.latitude, cached.longitude)
+                )
+                mapView.controller.setZoom(zoomByAccuracy(cached.accuracy).toDouble())
+            } else {
+                mapView.controller.setZoom(DEFAULT_MAP_ZOOM.toDouble())
+            }
+            mapView.invalidate()
+        }
+    }
+
     LaunchedEffect(location, bearing, autoFollow) {
         val loc = location ?: return@LaunchedEffect
         runCatching {
@@ -1010,6 +1053,9 @@ private fun OsmMapContent(
 
     AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 }
+
+/** Street-level fallback zoom used before the first GPS fix arrives. */
+private const val DEFAULT_MAP_ZOOM = 15f
 
 private fun zoomByAccuracy(accuracyMeters: Float): Float = when {
     accuracyMeters <= 0f -> 15f

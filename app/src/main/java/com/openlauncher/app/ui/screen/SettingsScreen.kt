@@ -77,6 +77,7 @@ import com.openlauncher.app.ui.theme.contentColorOn
 import com.openlauncher.app.ui.theme.effectiveAccent
 import com.openlauncher.app.ui.theme.toFontFamily
 import com.openlauncher.app.util.FileLog
+import com.openlauncher.app.util.isNwdRadioSupported
 import com.openlauncher.app.util.SafeExport
 import com.openlauncher.app.util.SunriseSunset
 import com.openlauncher.app.util.TapSound
@@ -91,6 +92,7 @@ import com.openlauncher.app.ui.components.tapClickable
 import com.openlauncher.app.ui.components.TapFilterChip
 import com.openlauncher.app.ui.components.TapSwitch
 import com.openlauncher.app.data.SettingsBackup
+import com.openlauncher.app.data.widgetLayoutFor
 import com.openlauncher.app.obd.pairedAdapters
 import com.openlauncher.app.ui.widget.AdapterPickerDialog
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -129,7 +131,8 @@ private val SECTION_COLORS = mapOf(
     "Permissions"       to Color(0xFFCDDC39),
     "About"             to Color(0xFF4DB6AC),
     "Maintenance"       to Color(0xFF64B5F6),
-    "Telegram Messages" to Color(0xFF2AABEE)
+    "Telegram Messages" to Color(0xFF2AABEE),
+    "Head-Unit Radio (NWD)" to Color(0xFF8E44AD)
 )
 
 private fun sectionColorFor(title: String): Color =
@@ -160,7 +163,8 @@ private val SECTION_KEYWORDS = mapOf(
     "Recovery" to listOf("restart", "recovery", "reload", "reboot", "crash", "fix", "defence", "defense", "restart launcher", "force restart", "stuck", "freeze", "unresponsive"),
     "About" to listOf("update", "github", "version", "fork", "repo", "source", "download", "latest", "check updates"),
     "Maintenance" to listOf("diagnostics", "status", "volume", "calibration", "debug", "log", "setup", "wizard", "reset", "defaults", "system status", "volume calibration", "mute probe", "debug log", "export log", "setup wizard", "onboarding", "reset settings", "factory reset", "troubleshoot", "repair", "health"),
-    "Telegram Messages" to listOf("telegram", "bot", "message", "driver inbox", "inbox", "remote", "notify", "notification", "telegram bot", "botfather", "remote message", "sms", "message driver", "notify driver")
+    "Telegram Messages" to listOf("telegram", "bot", "message", "driver inbox", "inbox", "remote", "notify", "notification", "telegram bot", "botfather", "remote message", "sms", "message driver", "notify driver"),
+    "Head-Unit Radio (NWD)" to listOf("radio", "nwd", "qualcomm", "tuner", "fm", "am", "head unit", "mcu", "radio tuner", "station", "preset")
 )
 
 // Resolved at call site via LocalDayMode — see SettingsDivider / SettingsSection
@@ -177,6 +181,10 @@ fun SettingsScreen(
     onSwitchProfile: (Int) -> Unit = {},
     onExportProfile: (Int, (String?) -> Unit) -> Unit = { _, _ -> },
     onImportProfile: (Int, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onReorderScreens: (List<Int>) -> Unit = {},
+    onCopyScreen: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    onCopyAllScreens: (Int, Int) -> Unit = { _, _ -> },
+    onSetProfileLock: (Int, Boolean) -> Unit = { _, _ -> },
     apps: List<com.openlauncher.app.model.AppInfo> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -197,14 +205,23 @@ fun SettingsScreen(
     var showTileLightPicker   by remember { mutableStateOf(false) }
     var floatingSlotEditor    by remember { mutableStateOf<Int?>(null) }
     var showFontPicker        by remember { mutableStateOf(false) }
+    var showScreenOrderDialog by remember { mutableStateOf(false) }
+    var showCopyScreenDialog  by remember { mutableStateOf(false) }
     // Hidden glare options — revealed as an easter egg by tapping "Tiles" 5×.
     var glareRevealed by rememberSaveable { mutableStateOf(false) }
     var glareTaps     by remember { mutableIntStateOf(0) }
     // Hidden Gestures section — revealed as an easter egg by tapping "Sound on Tap" 5×.
     var gesturesRevealed by rememberSaveable { mutableStateOf(false) }
     var gesturesTaps     by remember { mutableIntStateOf(0) }
+    // Hidden radio debug override — revealed as an easter egg by tapping the
+    // "Head-Unit Radio (NWD)" section header 5×. It bypasses device detection and
+    // feeds a simulated tuner so the RADIO widget can be inspected on any device.
+    var radioDebugRevealed by rememberSaveable { mutableStateOf(false) }
+    var radioDebugTaps     by remember { mutableIntStateOf(0) }
     // 0 = auto-launch app, 1 = two-finger gesture, 2 = three-finger gesture
     var pendingAppPick        by remember { mutableStateOf<Int?>(null) }
+    // NWD radio tuner presence (SDK 33+ and the NWD packages installed)
+    val nwdRadioSupported = remember { isNwdRadioSupported(context) }
 
     // OpenDocument (not GetContent): only SAF document URIs carry a persistable
     // grant, so this is what actually keeps the wallpaper readable after reboot
@@ -1413,7 +1430,7 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape((3 * us).dp))
                             .background(if (active) accent else Color.Transparent)
                             .clickable { TapSound.play(); if (!active) onSwitchProfile(id) }
-                            .padding(vertical = (8 * us).dp),
+                            .padding(vertical = (5 * us).dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1426,9 +1443,33 @@ fun SettingsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (settings.profileLocks.getOrElse(id) { false }) {
+                                Icon(
+                                    Icons.Default.Lock, null,
+                                    tint = if (active) Color.Black.copy(alpha = 0.75f) else (if (isDayMode) Color(0xFF555555) else Color(0xFF999999)),
+                                    modifier = Modifier.size((8 * us).dp)
+                                )
+                            }
                         }
                     }
                 }
+            }
+
+            SettingsDivider()
+
+            SettingsRow(
+                label    = "Lock Profile",
+                sublabel = if (settings.profileLocks.getOrElse(settings.activeProfile) { false })
+                    "Protected — layout edits and screen copies are blocked"
+                else
+                    "Prevent accidental layout edits and screen copies on this driver",
+                icon     = Icons.Default.Lock
+            ) {
+                TapSwitch(
+                    checked         = settings.profileLocks.getOrElse(settings.activeProfile) { false },
+                    onCheckedChange = { locked -> onSetProfileLock(settings.activeProfile, locked) },
+                    colors          = switchColors(accent)
+                )
             }
 
             SettingsDivider()
@@ -1586,7 +1627,7 @@ fun SettingsScreen(
 
             SettingsRow(
                 label    = "Export / Import Profile",
-                sublabel = "Copy one profile's layout, colors & options to/from a JSON file — hardware stays shared",
+                sublabel = "Profile backup / restore (JSON)",
                 icon     = Icons.Default.SwapHoriz
             ) {
                 Row(
@@ -1692,6 +1733,24 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
+
+            SettingsDivider()
+            SettingsButton(
+                label    = "Reorder Screens",
+                sublabel = "Change the order of Screen A / B / C / D",
+                icon     = Icons.Default.SwapVert,
+                accent   = accent,
+                onClick  = { TapSound.play(); showScreenOrderDialog = true }
+            )
+
+            SettingsDivider()
+            SettingsButton(
+                label    = "Copy Screens",
+                sublabel = "Copy one screen — or all four — from another driver profile",
+                icon     = Icons.Default.ContentCopy,
+                accent   = accent,
+                onClick  = { TapSound.play(); showCopyScreenDialog = true }
+            )
         }
         }
 
@@ -1862,6 +1921,56 @@ fun SettingsScreen(
                     colors        = sliderColors(accent),
                     modifier      = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 )
+            }
+        }
+        }
+
+        // ── Head-Unit Radio (NWD) ────────────────────────────────────────────
+        if (searchQuery.isNotBlank() || selectedCategory == "All" || selectedCategory == "Launcher") {
+        // Hidden debug override: tapping this section header 5× reveals a toggle
+        // that bypasses NWD device detection with a SIMULATED tuner (for UI
+        // inspection on any device — no real tuner control).
+        SettingsSection(
+            title = "Head-Unit Radio (NWD)",
+            onHeaderTap = {
+                if (!radioDebugRevealed) {
+                    radioDebugTaps++
+                    if (radioDebugTaps >= 5) {
+                        radioDebugRevealed = true
+                        radioDebugTaps = 0
+                        TapSound.play()
+                    }
+                }
+            }
+        ) {
+            SettingsRow(
+                label    = "Enable NWD Tuner",
+                sublabel = when {
+                    settings.nwdRadioDebugMode -> "Simulated tuner (debug override)"
+                    nwdRadioSupported          -> "NWD radio service detected"
+                    else                       -> "NWD radio service not detected"
+                },
+                icon     = Icons.Default.Radio
+            ) {
+                TapSwitch(
+                    checked         = settings.nwdRadioEnabled,
+                    onCheckedChange = { onUpdate { copy(nwdRadioEnabled = it) } },
+                    colors          = switchColors(accent)
+                )
+            }
+            if (radioDebugRevealed) {
+                SettingsDivider()
+                SettingsRow(
+                    label    = "Debug Mode",
+                    sublabel = "Hidden override: show the RADIO widget on this device with a simulated tuner (interface inspection only — no real tuner control). Turn the master switch ON to see it.",
+                    icon     = Icons.Default.BugReport
+                ) {
+                    TapSwitch(
+                        checked         = settings.nwdRadioDebugMode,
+                        onCheckedChange = { onUpdate { copy(nwdRadioDebugMode = it) } },
+                        colors          = switchColors(accent)
+                    )
+                }
             }
         }
         }
@@ -2298,11 +2407,18 @@ fun SettingsScreen(
                 }
             )
             SettingsDivider()
+            val canWriteSystemSettings = remember(context, permissionRefresh) {
+                android.os.Build.VERSION.SDK_INT >= 23 && Settings.System.canWrite(context)
+            }
             SettingsButton(
                 label    = "Modify System Settings",
-                sublabel = if (Settings.System.canWrite(context)) "Granted — the volume widget can set head-unit volume" else "Required for the volume widget to change head-unit volume (NWD/Qualcomm)",
+                sublabel = when {
+                    android.os.Build.VERSION.SDK_INT < 23 -> "Unavailable on this Android version"
+                    canWriteSystemSettings -> "Granted"
+                    else -> "Not granted"
+                },
                 icon     = Icons.Default.Tune,
-                accent   = if (Settings.System.canWrite(context)) accent else Color(0xFF993333),
+                accent   = if (canWriteSystemSettings) accent else Color(0xFF993333),
                 onClick  = {
                     runCatching {
                         context.startActivity(
@@ -2683,6 +2799,30 @@ fun SettingsScreen(
                 showFontPicker = false
             },
             onDismiss = { showFontPicker = false }
+        )
+    }
+
+    if (showScreenOrderDialog) {
+        ScreenOrderDialog(
+            settings = settings,
+            accent = accent,
+            isDayMode = isDayMode,
+            onApply = { order ->
+                onReorderScreens(order)
+                showScreenOrderDialog = false
+            },
+            onDismiss = { showScreenOrderDialog = false }
+        )
+    }
+
+    if (showCopyScreenDialog) {
+        CopyScreenDialog(
+            settings = settings,
+            accent = accent,
+            isDayMode = isDayMode,
+            onCopy = { fp, fpage, tp, tpage -> onCopyScreen(fp, fpage, tp, tpage) },
+            onCopyAll = { fp, tp -> onCopyAllScreens(fp, tp) },
+            onDismiss = { showCopyScreenDialog = false }
         )
     }
 
@@ -3285,7 +3425,7 @@ private fun sliderColors(accent: Color): androidx.compose.material3.SliderColors
 }
 
 
-private fun fontDisplayName(font: AppFont): String = when (font) {
+fun fontDisplayName(font: AppFont): String = when (font) {
     AppFont.SYSTEM            -> "System"
     AppFont.JETBRAINS_MONO    -> "JetBrains Mono"
     AppFont.SOURCE_CODE_PRO   -> "Source Code Pro"
@@ -3306,6 +3446,14 @@ private fun fontDisplayName(font: AppFont): String = when (font) {
     AppFont.SANSATION         -> "Sansation"
     AppFont.TEKTUR            -> "Tektur"
     AppFont.UBUNTU            -> "Ubuntu"
+    AppFont.BITCOUNT          -> "Bitcount"
+    AppFont.BITCOUNT_SINGLE   -> "Bitcount Single"
+    AppFont.BUNGEE            -> "Bungee"
+    AppFont.CHANGA_ONE        -> "Changa One"
+    AppFont.CHANGO            -> "Chango"
+    AppFont.JOCKEY_ONE        -> "Jockey One"
+    AppFont.NOVA_SQUARE       -> "Nova Square"
+    AppFont.RIGHTEOUS         -> "Righteous"
 }
 
 private data class CategoryItem(
@@ -3428,7 +3576,246 @@ private fun SearchField(
 }
 
 @Composable
-private fun FontPickerDialog(
+private fun ScreenOrderDialog(
+    settings: AppSettings,
+    accent: Color,
+    isDayMode: Boolean,
+    onApply: (List<Int>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var order by remember { mutableStateOf(listOf(0, 1, 2, 3)) }
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF1E1E1E)
+    val headerColor = if (isDayMode) Color(0xFF495057) else Color(0xFF888888)
+    val rowBg = if (isDayMode) Color(0xFFF8F9FA) else Color(0xFF1A1A1A)
+    val rowBorder = if (isDayMode) Color(0xFFCED4DA) else Color(0xFF282828)
+    val screenLabels = listOf("Screen A", "Screen B", "Screen C", "Screen D")
+
+    fun move(from: Int, to: Int) {
+        val next = order.toMutableList()
+        val tmp = next[from]; next[from] = next[to]; next[to] = tmp
+        order = next
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((10 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((10 * us).dp))
+                .padding((16 * us).dp)
+                .width((320 * us).dp)
+        ) {
+            Text("REORDER SCREENS", color = headerColor, fontSize = (11 * ts).sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (2 * ts).sp,
+                modifier = Modifier.padding(bottom = (4 * us).dp))
+            Text("Move screens up/down. Shortcuts and auto-switch keep pointing at the same positions.",
+                color = headerColor, fontSize = (9 * ts).sp,
+                modifier = Modifier.padding(bottom = (12 * us).dp))
+
+            order.forEachIndexed { position, oldPage ->
+                val count = settings.widgetLayoutFor(oldPage).count { it.enabled }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape((6 * us).dp))
+                        .background(rowBg).border(1.dp, rowBorder, RoundedCornerShape((6 * us).dp))
+                        .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(screenLabels[position],
+                        color = if (isDayMode) Color(0xFF222222) else Color(0xFFEEEEEE),
+                        fontSize = (11 * ts).sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    Text(if (count == 1) "1 widget" else "$count widgets",
+                        color = headerColor, fontSize = (9 * ts).sp,
+                        modifier = Modifier.padding(end = (8 * us).dp))
+                    Box(Modifier.size((30 * us).dp).clip(RoundedCornerShape((4 * us).dp))
+                        .clickable(enabled = position > 0) { TapSound.play(); move(position, position - 1) }
+                        .background(if (position > 0) accent.copy(alpha = 0.15f) else Color.Transparent),
+                        contentAlignment = Alignment.Center) {
+                        Text("▲", color = if (position > 0) accent else headerColor.copy(alpha = 0.4f), fontSize = (14 * ts).sp)
+                    }
+                    Box(Modifier.size((30 * us).dp).clip(RoundedCornerShape((4 * us).dp))
+                        .clickable(enabled = position < 3) { TapSound.play(); move(position, position + 1) }
+                        .background(if (position < 3) accent.copy(alpha = 0.15f) else Color.Transparent),
+                        contentAlignment = Alignment.Center) {
+                        Text("▼", color = if (position < 3) accent else headerColor.copy(alpha = 0.4f), fontSize = (14 * ts).sp)
+                    }
+                }
+                if (position < 3) Spacer(Modifier.height((6 * us).dp))
+            }
+
+            Row(Modifier.fillMaxWidth().padding(top = (14 * us).dp), horizontalArrangement = Arrangement.spacedBy((8 * us).dp)) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp)).background(accent)
+                    .clickable { TapSound.play(); onApply(order) }
+                    .padding(vertical = (11 * us).dp), contentAlignment = Alignment.Center) {
+                    Text("APPLY", color = Color.Black, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (1 * ts).sp)
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp))
+                    .border(1.dp, dialogBorder, RoundedCornerShape((6 * us).dp))
+                    .clickable { onDismiss() }.padding(vertical = (11 * us).dp),
+                    contentAlignment = Alignment.Center) {
+                    Text("CANCEL", color = headerColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyDropdown(
+    label: String,
+    current: String,
+    options: List<String>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float
+) {
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape((6 * us).dp))
+                .background(if (isDayMode) Color(0xFFF1F3F5) else Color(0xFF1C1C1C))
+                .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else Color(0xFF2A2A2A), RoundedCornerShape((6 * us).dp))
+                .clickable { TapSound.play(); onToggle() }
+                .padding(horizontal = (10 * us).dp, vertical = (7 * us).dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((5 * us).dp)
+        ) {
+            Text(label, color = if (isDayMode) Color(0xFF888888) else Color(0xFF777777),
+                fontSize = (9 * ts).sp, fontWeight = FontWeight.SemiBold)
+            Text(current, color = if (isDayMode) Color(0xFF111111) else Color(0xFFEEEEEE),
+                fontSize = (10 * ts).sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.ArrowDropDown, null,
+                tint = if (isDayMode) Color(0xFF666666) else Color(0xFF999999),
+                modifier = Modifier.size((14 * us).dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            options.forEachIndexed { i, opt ->
+                DropdownMenuItem(
+                    text = { Text(opt, fontSize = (11 * ts).sp) },
+                    onClick = { TapSound.play(); onPick(i); onDismiss() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyScreenDialog(
+    settings: AppSettings,
+    accent: Color,
+    isDayMode: Boolean,
+    onCopy: (Int, Int, Int, Int) -> Unit,
+    onCopyAll: (Int, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var srcProfile by remember { mutableStateOf(settings.activeProfile) }
+    var srcScreen by remember { mutableStateOf(0) }
+    var dstProfile by remember { mutableStateOf((settings.activeProfile + 1) % 4) }
+    var dstScreen by remember { mutableStateOf(0) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var srcProfileMenu by remember { mutableStateOf(false) }
+    var srcScreenMenu by remember { mutableStateOf(false) }
+    var dstProfileMenu by remember { mutableStateOf(false) }
+    var dstScreenMenu by remember { mutableStateOf(false) }
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF161616)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF262626)
+    val headerColor = if (isDayMode) Color(0xFF333333) else Color(0xFFCCCCCC)
+    val subColor = if (isDayMode) Color(0xFF888888) else Color(0xFF777777)
+    val onAccent = if ((0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue) > 0.5f) Color.Black else Color.White
+    val screenNames = listOf("Screen A", "Screen B", "Screen C", "Screen D")
+    fun profileName(id: Int) = settings.profileNames.getOrElse(id) { "DRIVER ${id + 1}" }
+    val activeName = profileName(settings.activeProfile)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.clip(RoundedCornerShape((12 * us).dp)).background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((12 * us).dp))
+                .padding((16 * us).dp).width((360 * us).dp)
+        ) {
+            Text("Copy Screen", color = headerColor, fontSize = (14 * ts).sp, fontWeight = FontWeight.Bold)
+            Text("Copy one screen — or all four — from one driver to another. The active driver never changes.",
+                color = subColor, fontSize = (9 * ts).sp,
+                modifier = Modifier.padding(bottom = (12 * us).dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((8 * us).dp)) {
+                Box(Modifier.weight(1f)) {
+                    CopyDropdown("From", profileName(srcProfile), (0..3).map { profileName(it) }, srcProfileMenu,
+                        { srcProfileMenu = !srcProfileMenu }, { srcProfile = it }, { srcProfileMenu = false }, isDayMode, ts, us)
+                }
+                Box(Modifier.weight(1f)) {
+                    CopyDropdown("Screen", screenNames[srcScreen], screenNames, srcScreenMenu,
+                        { srcScreenMenu = !srcScreenMenu }, { srcScreen = it }, { srcScreenMenu = false }, isDayMode, ts, us)
+                }
+            }
+
+            Row(Modifier.fillMaxWidth().padding(top = (8 * us).dp), horizontalArrangement = Arrangement.spacedBy((8 * us).dp)) {
+                Box(Modifier.weight(1f)) {
+                    CopyDropdown("To", profileName(dstProfile), (0..3).map { profileName(it) }, dstProfileMenu,
+                        { dstProfileMenu = !dstProfileMenu }, { dstProfile = it }, { dstProfileMenu = false }, isDayMode, ts, us)
+                }
+                Box(Modifier.weight(1f)) {
+                    CopyDropdown("Screen", screenNames[dstScreen], screenNames, dstScreenMenu,
+                        { dstScreenMenu = !dstScreenMenu }, { dstScreen = it }, { dstScreenMenu = false }, isDayMode, ts, us)
+                }
+            }
+
+            if (status != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = (12 * us).dp)
+                        .clip(RoundedCornerShape((6 * us).dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = (10 * us).dp, vertical = (8 * us).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("✓", color = accent, fontSize = (12 * ts).sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width((6 * us).dp))
+                    Text(status!!, color = headerColor, fontSize = (10 * ts).sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Row(Modifier.fillMaxWidth().padding(top = (14 * us).dp), horizontalArrangement = Arrangement.spacedBy((8 * us).dp)) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp)).background(accent)
+                    .clickable {
+                        TapSound.play()
+                        onCopy(srcProfile, srcScreen, dstProfile, dstScreen)
+                        status = "Screen ${screenNames[dstScreen].removePrefix("Screen ")} copied to ${profileName(dstProfile)} — still on $activeName"
+                    }
+                    .padding(vertical = (11 * us).dp), contentAlignment = Alignment.Center) {
+                    Text("Copy Screen", color = onAccent, fontSize = (10 * ts).sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp))
+                    .border(1.dp, accent, RoundedCornerShape((6 * us).dp))
+                    .clickable {
+                        TapSound.play()
+                        onCopyAll(srcProfile, dstProfile)
+                        status = "All 4 screens copied to ${profileName(dstProfile)} — still on $activeName"
+                    }
+                    .padding(vertical = (11 * us).dp), contentAlignment = Alignment.Center) {
+                    Text("Copy All 4", color = accent, fontSize = (10 * ts).sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(top = (8 * us).dp).clip(RoundedCornerShape((6 * us).dp))
+                .border(1.dp, dialogBorder, RoundedCornerShape((6 * us).dp))
+                .clickable { onDismiss() }.padding(vertical = (10 * us).dp), contentAlignment = Alignment.Center) {
+                Text("Close", color = subColor, fontSize = (10 * ts).sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun FontPickerDialog(
     current: AppFont,
     accent: Color,
     isDayMode: Boolean,

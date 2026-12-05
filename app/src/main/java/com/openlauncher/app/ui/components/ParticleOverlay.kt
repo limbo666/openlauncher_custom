@@ -61,7 +61,7 @@ fun ParticleOverlay(
         ParticleEffect.SNOW         -> (150 * amount.coerceIn(0.2f, 1.5f)).toInt().coerceIn(30, 280)
         ParticleEffect.RAIN         -> (170 * amount.coerceIn(0.2f, 1.5f)).toInt().coerceIn(40, 320)
         ParticleEffect.STARS        -> (110 * amount.coerceIn(0.2f, 1.5f)).toInt().coerceIn(25, 200)
-        ParticleEffect.CONSTELLATION -> (60 * amount.coerceIn(0.2f, 1.5f)).toInt().coerceIn(16, 90)
+        ParticleEffect.CONSTELLATION -> (120 * amount.coerceIn(0.2f, 1.5f)).toInt().coerceIn(40, 180)
         ParticleEffect.NONE         -> 0
     }
 
@@ -109,11 +109,13 @@ fun ParticleOverlay(
         val w = size.width
         val h = size.height
         val t = f / 1_000_000_000f
-        val unit = (minOf(w, h) / 800f).coerceAtLeast(0.55f)
+        val unit = (minOf(w, h) / 800f).coerceAtLeast(0.7f)
 
         // Constellation first (connections under the dots)
         if (isConstellation) {
-            val threshold = 0.17f
+            // Longer links so the denser field still reads as a network rather than
+            // a scatter of unconnected dots.
+            val threshold = 0.19f
             for (i in particles.indices) {
                 val a = particles[i]
                 for (j in i + 1 until particles.size) {
@@ -128,7 +130,7 @@ fun ParticleOverlay(
                             color = accent.copy(alpha = (k * k * 0.5f).coerceIn(0f, 1f)),
                             start = Offset(a.x * w, a.y * h),
                             end = Offset(b.x * w, b.y * h),
-                            strokeWidth = (0.6f + (a.size + b.size) * 0.15f) * unit
+                            strokeWidth = (0.9f + (a.size + b.size) * 0.22f) * unit
                         )
                     }
                 }
@@ -250,10 +252,13 @@ fun ParticleOverlay(
                     }
                 }
                 ParticleEffect.CONSTELLATION -> {
-                    val r = (0.8f + p.size * 2.4f) * unit
+                    // Bigger dots: on a 1280×720 head unit the old radii (≈2 px for a
+                    // small dot) read as dust. Scale the radius harder with the
+                    // particle's own size so the field keeps its depth.
+                    val r = (1.6f + p.size * 4.0f) * unit
                     if (p.size > 2.0f) {
                         // Large slow anchors get a faint halo (purely visual).
-                        drawCircle(accent.copy(alpha = 0.07f), r * 2.0f, Offset(x, y))
+                        drawCircle(accent.copy(alpha = 0.10f), r * 1.9f, Offset(x, y))
                     }
                     drawCircle(
                         color = accent.copy(alpha = 0.55f + p.alpha * 0.4f),

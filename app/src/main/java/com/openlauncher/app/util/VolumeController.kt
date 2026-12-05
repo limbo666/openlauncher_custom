@@ -16,11 +16,14 @@ import kotlinx.coroutines.flow.StateFlow
  * (writing it moves a number but never changes what you hear). The active channel is
  * chosen from [VolumeProtocols]:
  *
- *   "auto"      → Microntek broadcast if com.microntek.* is installed, else STREAM_MUSIC
- *   any id      → that exact protocol (set by the calibration wizard)
+ *   "auto" → Microntek broadcast if com.microntek.* is installed,
+ *            else the NWD factory service if com.nwd* is installed,
+ *            else STREAM_MUSIC
+ *   any id → that exact protocol (set by the calibration wizard)
  *
  * The level range is detected per-device (STREAM_MUSIC max for the stream protocol,
- * the protocol's own max otherwise) so the widget never assumes a fixed scale.
+ * `mcu_max_volume` for the NWD routes, the protocol's own max otherwise) so the widget
+ * never assumes a fixed scale.
  */
 object VolumeController {
     private val _level = MutableStateFlow<Int?>(null)
@@ -46,6 +49,9 @@ object VolumeController {
     @Volatile private var appCtx: Context? = null
     @Volatile private var lastCommandAt = 0L
 
+    /** The factory-service route: commands are broadcasts, the UI follows MCU readback. */
+    private fun isNwdService(): Boolean = _vendor.value == VolumeProtocols.NWD_SYSTEM
+
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
@@ -62,8 +68,10 @@ object VolumeController {
             refreshResolved()
             val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val cur = am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-            _level.value = cur.coerceIn(0, _max.value)
-            _muted.value = _level.value == 0
+            if (!VolumeProtocols.isNwdRoute(_vendor.value)) {
+                _level.value = cur.coerceIn(0, _max.value)
+                _muted.value = _level.value == 0
+            }
 
             registerReceivers(app)
             initialized = true
@@ -92,16 +100,21 @@ object VolumeController {
         val id = if (protocolId == VolumeProtocols.AUTO) {
             when {
                 _isMicrontek.value -> "microntek_volset"
-                isNwd              -> "nwd_system"
+                isNwd              -> VolumeProtocols.NWD_SYSTEM
                 else               -> "stream"
             }
         } else protocolId
         val proto = VolumeProtocols.byId(id)
-        val effectiveMax = if (proto.id == "stream") streamMax.coerceAtLeast(1) else proto.max
+        val effectiveMax = when {
+            proto.id == "stream"                    -> streamMax.coerceAtLeast(1)
+            VolumeProtocols.isNwdRoute(proto.id)    -> VolumeProtocols.nwdMax(app, proto.max)
+            else                                    -> proto.max
+        }
         _vendor.value = proto.id
         _max.value = effectiveMax
         _level.value = (_level.value ?: 0).coerceIn(0, effectiveMax)
         _muted.value = _level.value == 0
+        if (VolumeProtocols.isNwdRoute(proto.id)) readNwdState(app)
     }
 
     fun set(context: Context, target: Int) {
@@ -111,11 +124,21 @@ object VolumeController {
         val id = if (protocolId == VolumeProtocols.AUTO) {
             when {
                 _isMicrontek.value -> "microntek_volset"
-                isNwd              -> "nwd_system"
+                isNwd              -> VolumeProtocols.NWD_SYSTEM
                 else               -> "stream"
             }
         } else protocolId
         val proto = VolumeProtocols.byId(id)
+        if (proto.id == VolumeProtocols.NWD_SYSTEM) {
+            // Factory service: fire the request and let the MCU readback move the UI.
+            // Never update the displayed level optimistically - a rejected/unanswered
+            // request must leave the widget showing the confirmed hardware state.
+            val v = target.coerceIn(0, VolumeProtocols.nwdMax(app, proto.max))
+            runCatching { proto.apply(app, v) }
+                .onSuccess { FileLog.log("Volume", "request protocol=${proto.id} volume=$v") }
+                .onFailure { FileLog.log("Volume", "request ${proto.id} FAILED: $it") }
+            return
+        }
         val effectiveMax = if (proto.id == "stream") streamMax.coerceAtLeast(1) else proto.max
         val v = target.coerceIn(0, effectiveMax)
         _level.value = v
@@ -135,6 +158,13 @@ object VolumeController {
     }
 
     fun toggleMute(context: Context) {
+        if (isNwdService()) {
+            val muted = !_muted.value
+            runCatching { VolumeProtocols.setNwdMute(context, muted) }
+                .onSuccess { FileLog.log("Volume", "request protocol=nwd_service mute=$muted") }
+                .onFailure { FileLog.log("Volume", "request nwd_service mute FAILED: $it") }
+            return
+        }
         val cur = _level.value ?: 0
         if (cur > 0) {
             preMute = cur
@@ -149,7 +179,10 @@ object VolumeController {
 
     /** Send a level through a protocol WITHOUT touching tracked state — used by the wizard. */
     fun applyProtocolForTest(context: Context, protocol: VolumeProtocol, level: Int) {
-        runCatching { protocol.apply(context, level.coerceIn(0, protocol.max)) }
+        val max = if (VolumeProtocols.isNwdRoute(protocol.id)) {
+            VolumeProtocols.nwdMax(context, protocol.max)
+        } else protocol.max
+        runCatching { protocol.apply(context, level.coerceIn(0, max)) }
         FileLog.log("Volume", "wizard test protocol=${protocol.id} level=$level")
     }
 
@@ -226,6 +259,13 @@ object VolumeController {
         runCatching {
             val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
+                    // Both NWD routes use the MCU keys as the single source of truth:
+                    // readback always wins, so a rejected request can never leave the
+                    // widget showing a level the hardware did not accept.
+                    if (VolumeProtocols.isNwdRoute(_vendor.value)) {
+                        readNwdState(app)
+                        return
+                    }
                     if (android.os.SystemClock.uptimeMillis() - lastCommandAt < 500) return
                     val v = android.provider.Settings.System.getInt(app.contentResolver, "mcu_system_volume", -1)
                     if (v in 0.._max.value) {
@@ -247,10 +287,25 @@ object VolumeController {
         }
     }
 
+    private fun readNwdState(context: Context) {
+        val resolver = context.contentResolver
+        // The firmware can change the range; keep the widget ceiling in sync with it.
+        val maxNow = android.provider.Settings.System.getInt(resolver, "mcu_max_volume", -1)
+        if (maxNow in 1..200 && maxNow != _max.value) {
+            _max.value = maxNow
+            FileLog.log("Volume", "nwd range updated max=$maxNow")
+        }
+        val level = android.provider.Settings.System.getInt(resolver, "mcu_system_volume", -1)
+        val mute = android.provider.Settings.System.getInt(resolver, "mcu_mute_state", -1)
+        if (level in 0.._max.value) _level.value = level
+        if (mute in 0..1) _muted.value = mute == 1
+        FileLog.log("Volume", "nwd readback level=$level mute=$mute max=${_max.value}")
+    }
+
     private fun isStreamActive(): Boolean =
         protocolId == "stream" || (protocolId == VolumeProtocols.AUTO && !_isMicrontek.value && !isNwd)
 
-    /** The MCU reports its native scale (0-30 on MTC units), which already matches [_max]. */
+    /** MCU-side wire values use the device's own scale (0..mcu_max_volume on NWD units). */
     private fun wireToLevel(wire: Int): Int = wire.coerceIn(0, _max.value)
 
     /** One-shot dump of everything the app can see about the unit's audio layer. */

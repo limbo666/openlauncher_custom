@@ -22,13 +22,35 @@ object VolumeProtocols {
     const val AUTO = "auto"
 
     /**
+     * Current, device-verified NWD route: the factory settings service (broadcasts).
+     * The id `nwd_system` is kept because users who calibrated on 0.9.189+ have it saved;
+     * it must keep meaning the working factory route (migration-safe).
+     */
+    internal const val NWD_SYSTEM = "nwd_system"
+
+    /** Legacy NWD route: direct Settings.System write (max 30). Kept as a probe. */
+    internal const val NWD_LEGACY = "nwd_legacy"
+
+    private const val NWD_SETTINGS_PACKAGE = "com.nwd.setting.service"
+
+    internal fun isNwdRoute(id: String): Boolean = id == NWD_SYSTEM || id == NWD_LEGACY
+
+    internal fun nwdMax(context: Context, fallback: Int): Int =
+        android.provider.Settings.System.getInt(context.contentResolver, "mcu_max_volume", fallback)
+            .takeIf { it > 0 } ?: fallback
+
+    internal fun setNwdMute(context: Context, muted: Boolean) {
+        context.sendBroadcast(Intent("com.nwd.action.ACTION_SET_MUTE")
+            .setPackage(NWD_SETTINGS_PACKAGE).putExtra("extra_mute", muted))
+    }
+
+    /**
      * The well-known head-unit volume channels, ordered most-likely first:
-     *  - stream     : standard Android STREAM_MUSIC (phones, emulators, Qualcomm units)
-     *  - microntek  : Rockchip MTC units (PX3/PX5/PX6)
-     *  - forfan     : Junsun / forfan units
-     *  - fyt        : FYT / Joying units
-     *  - hct        : HCT units
-     *  - av_volume  : Rockchip audio-HAL parameter
+     *  - stream      : standard Android STREAM_MUSIC (phones, emulators)
+     *  - nwd_service : NWD/Qualcomm factory volume service (verified on the G5)
+     *  - nwd_system  : NWD legacy Settings.System write (kept as a probe)
+     *  - microntek / forfan / fyt / hct : Rockchip & friends broadcasts
+     *  - av_volume / amp_volume / mcu_volume : Rockchip audio HAL parameters
      */
     val all: List<VolumeProtocol> = listOf(
         VolumeProtocol(
@@ -40,9 +62,18 @@ object VolumeProtocols {
             (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
         },
         VolumeProtocol(
-            id = "nwd_system",
-            name = "NWD (Settings mcu_system_volume)",
-            detail = "NWD / Qualcomm units — writes Settings.System mcu_system_volume (0-30) and mcu_mute_state (0/1).",
+            id = NWD_SYSTEM,
+            name = "NWD factory volume service",
+            detail = "NWD / Qualcomm units — requests volume and mute through the factory settings service (verified on the G5).",
+            max = 40
+        ) { ctx, v ->
+            ctx.sendBroadcast(Intent("com.nwd.action.ACTION_REQUEST_SET_SYSTEM_VOLUME")
+                .setPackage(NWD_SETTINGS_PACKAGE).putExtra("extra_volume", v))
+        },
+        VolumeProtocol(
+            id = NWD_LEGACY,
+            name = "NWD settings write (legacy)",
+            detail = "NWD / Qualcomm units — direct Settings.System write. Rejected by newer firmware; kept as a fallback probe.",
             max = 30
         ) { ctx, v ->
             val cr = ctx.contentResolver

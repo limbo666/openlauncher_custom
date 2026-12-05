@@ -82,6 +82,7 @@ fun VolumeWidget(
         val isNarrow = totalWidth < 150.dp
         val isShort  = totalHeight < 100.dp    // one-row-height tiles (2x1 / 3x1)
         val isUltra  = totalHeight < 55.dp     // ultra-thin strip
+        val isVertical = isNarrow && !isShort  // tall narrow tiles: 1x2 / 1x3
 
         if (isUltra) {
             // Ultra-compact strip: [DOWN][MUTE][UP] then bar + percentage.
@@ -129,6 +130,46 @@ fun VolumeWidget(
                         setVolume = setVolume
                     )
                 }
+            }
+        } else if (isVertical) {
+            // Tall narrow tiles (1x2 / 1x3): drop the horizontal bar and stack the
+            // keys vertically so they fill the whole height (UP / MUTE / DOWN).
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = if (isMuted) "MUTED" else "$volumePercent%",
+                    color = if (isMuted) Color(0xFFFF5252) else contentColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 1.dp)
+                )
+                VolumeKey(
+                    onClick = { TapSound.play(); adjustVolume(AudioManager.ADJUST_RAISE) },
+                    bg = buttonBg, border = buttonBorder, contentColor = contentColor,
+                    icon = Icons.Default.Add,
+                    isNarrow = true,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+                VolumeKey(
+                    onClick = { TapSound.play(); toggleMute() },
+                    bg = buttonBg, border = buttonBorder, contentColor = contentColor,
+                    icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    isNarrow = true,
+                    highlight = if (isMuted) Color(0xFFE03131) else null,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+                VolumeKey(
+                    onClick = { TapSound.play(); adjustVolume(AudioManager.ADJUST_LOWER) },
+                    bg = buttonBg, border = buttonBorder, contentColor = contentColor,
+                    icon = Icons.Default.Remove,
+                    isNarrow = true,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
             }
         } else {
             // Two rows: number + bar on top; [DOWN][MUTE][UP] on the bottom. This
@@ -223,7 +264,6 @@ fun VolumeWidget(
 @Composable
 private fun VolumeKey(
     onClick: () -> Unit,
-    height: Dp,
     bg: Color,
     border: Color,
     contentColor: Color,
@@ -232,11 +272,12 @@ private fun VolumeKey(
     showLabel: Boolean = false,
     isNarrow: Boolean = false,
     highlight: Color? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    height: Dp? = null
 ) {
     Box(
         modifier = modifier
-            .height(height)
+            .then(if (height != null) Modifier.height(height) else Modifier)
             .clip(RoundedCornerShape(4.dp))
             .background(highlight?.copy(alpha = 0.22f) ?: bg)
             .border(1.dp, highlight?.copy(alpha = 0.75f) ?: border, RoundedCornerShape(4.dp))

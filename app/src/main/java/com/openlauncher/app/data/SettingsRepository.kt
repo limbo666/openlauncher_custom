@@ -65,6 +65,60 @@ class SettingsRepository(private val context: Context) {
         val SHOW_PIP              = booleanPreferencesKey("show_pip")
         val PIP_APP_PACKAGE       = stringPreferencesKey("pip_app_package")
         val RADIO_PACKAGE         = stringPreferencesKey("radio_package")
+        val NWD_RADIO_ENABLED     = booleanPreferencesKey("nwd_radio_enabled")
+        val RADIO_PRESET_FOLDER   = stringPreferencesKey("radio_preset_folder")
+        val RADIO_PRESET_FOLDER_2 = stringPreferencesKey("radio_preset_folder_2")
+        val RADIO_PRESET_FOLDER_3 = stringPreferencesKey("radio_preset_folder_3")
+        val RADIO_LOGO_MODE       = intPreferencesKey("radio_logo_mode")
+        val RADIO_PRESETS_JSON    = stringPreferencesKey("radio_presets_json")
+        val RADIO_PRESETS_FM2_JSON = stringPreferencesKey("radio_presets_fm2_json")
+        val RADIO_PRESETS_FM3_JSON = stringPreferencesKey("radio_presets_fm3_json")
+        val RADIO_SHOW_PRESETS    = booleanPreferencesKey("radio_show_presets")
+        val RADIO_SHOW_TUNE_BAR   = booleanPreferencesKey("radio_show_tune_bar")
+        val RADIO_SHOW_RDS        = booleanPreferencesKey("radio_show_rds")
+        val RADIO_SHOW_SEEK       = booleanPreferencesKey("radio_show_seek")
+        val RADIO_SHOW_STEP       = booleanPreferencesKey("radio_show_step")
+        val RADIO_HYBRID          = booleanPreferencesKey("radio_hybrid_tune")
+        val RADIO_PRESET_COUNT    = intPreferencesKey("radio_preset_count")
+        val RADIO_PRESETS_SHARED  = booleanPreferencesKey("radio_presets_shared")
+        val RADIO_SHOW_PRESET_LABELS = booleanPreferencesKey("radio_show_preset_labels")
+        val RADIO_HERO_FONT     = stringPreferencesKey("radio_hero_font")
+        val RADIO_PS_FONT       = stringPreferencesKey("radio_ps_font")
+        val RADIO_RDS_FONT      = stringPreferencesKey("radio_rds_font")
+        val RADIO_HERO_FONT_SCALE = floatPreferencesKey("radio_hero_font_scale")
+        val RADIO_FREQ_FONT_SCALE = floatPreferencesKey("radio_freq_font_scale")
+        val RADIO_RDS_FONT_SCALE  = floatPreferencesKey("radio_rds_font_scale")
+        val RADIO_HERO_IMAGE_SCALE = floatPreferencesKey("radio_hero_image_scale")
+        val RADIO_SHOW_HERO_LOGO_BG = booleanPreferencesKey("radio_show_hero_logo_bg")
+        val RADIO_PRESET_INSET  = stringPreferencesKey("radio_preset_image_mode")
+        // Per-group radio widget colours. -1 = "follow the widget theme".
+        val RADIO_COLOR_BORDER    = intPreferencesKey("radio_color_border")
+        val RADIO_COLOR_HERO      = intPreferencesKey("radio_color_hero")
+        val RADIO_COLOR_FREQ      = intPreferencesKey("radio_color_freq")
+        val RADIO_COLOR_PRESET    = intPreferencesKey("radio_color_preset")
+        // RADIO MINI (modular) widget — independent visuals, shared preset data.
+        val RADIO_MINI_SHOW_FREQ   = booleanPreferencesKey("radio_mini_show_freq")
+        val RADIO_MINI_SHOW_BAND   = booleanPreferencesKey("radio_mini_show_band")
+        val RADIO_MINI_SHOW_HERO   = booleanPreferencesKey("radio_mini_show_hero")
+        val RADIO_MINI_SHOW_HERO_IMG = booleanPreferencesKey("radio_mini_show_hero_img")
+        val RADIO_MINI_SHOW_PRESETS = booleanPreferencesKey("radio_mini_show_presets")
+        val RADIO_MINI_SHOW_TUNE   = booleanPreferencesKey("radio_mini_show_tune")
+        val RADIO_MINI_SHOW_BAR    = booleanPreferencesKey("radio_mini_show_bar")
+        val RADIO_MINI_SHOW_RDS    = booleanPreferencesKey("radio_mini_show_rds")
+        val RADIO_MINI_HERO_SCALE  = floatPreferencesKey("radio_mini_hero_scale")
+        val RADIO_MINI_FREQ_SCALE  = floatPreferencesKey("radio_mini_freq_scale")
+        val RADIO_MINI_PRESET_SCALE = floatPreferencesKey("radio_mini_preset_scale")
+        val RADIO_MINI_TUNE_MODE   = stringPreferencesKey("radio_mini_tune_mode")
+        val RADIO_MINI_PRESET_INSET = stringPreferencesKey("radio_mini_preset_image_mode")
+        val RADIO_MINI_COLOR_BORDER = intPreferencesKey("radio_mini_color_border")
+        val RADIO_MINI_COLOR_HERO   = intPreferencesKey("radio_mini_color_hero")
+        val RADIO_MINI_COLOR_FREQ   = intPreferencesKey("radio_mini_color_freq")
+        val RADIO_MINI_COLOR_PRESET = intPreferencesKey("radio_mini_color_preset")
+        val RADIO_MINI_HERO_FONT   = stringPreferencesKey("radio_mini_hero_font")
+        val RADIO_MINI_HERO_IMAGE_SCALE = floatPreferencesKey("radio_mini_hero_image_scale")
+        val RADIO_MINI_SHOW_HERO_LOGO_BG = booleanPreferencesKey("radio_mini_show_hero_logo_bg")
+        val RADIO_MINI_SIZE_OVERRIDES = stringPreferencesKey("radio_mini_size_overrides_json")
+        val NWD_RADIO_DEBUG       = booleanPreferencesKey("nwd_radio_debug_mode")
         val ONBOARDING_COMPLETED  = booleanPreferencesKey("onboarding_completed")
         val ONBOARDING_VERSION    = intPreferencesKey("onboarding_version")
         val SHOW_VITALS           = booleanPreferencesKey("show_vitals")
@@ -162,6 +216,7 @@ class SettingsRepository(private val context: Context) {
         val NOW_PLAYING_LOGO_SCALE  = floatPreferencesKey("now_playing_logo_scale")
         val NOW_PLAYING_LOGO_DIM    = floatPreferencesKey("now_playing_logo_dim")
         val NOW_PLAYING_ART_BLEND   = floatPreferencesKey("now_playing_art_blend")
+        val NOW_PLAYING_NWD_RADIO   = booleanPreferencesKey("now_playing_nwd_radio")
         val FLOATING_PANEL_SCALE    = floatPreferencesKey("floating_panel_scale")
         val FLOATING_PANEL_OPACITY  = floatPreferencesKey("floating_panel_opacity")
         val FLOATING_PANEL_VERTICAL = booleanPreferencesKey("floating_panel_vertical")
@@ -177,6 +232,7 @@ class SettingsRepository(private val context: Context) {
         val PROFILE_NAMES_JSON     = stringPreferencesKey("profile_names_json")
         val PROFILE_AUTO_SWITCH    = booleanPreferencesKey("profile_auto_switch_enabled")
         val PROFILE_HOTSPOT_JSON   = stringPreferencesKey("profile_hotspot_ssids_json")
+        val PROFILE_LOCKS_JSON     = stringPreferencesKey("profile_locks_json")
         val RETRO_THEME_ENABLED    = booleanPreferencesKey("retro_theme_enabled")
         val WALLPAPER_VIDEO_URI    = stringPreferencesKey("wallpaper_video_uri")
         val PARTICLE_EFFECT        = stringPreferencesKey("particle_effect")
@@ -202,12 +258,15 @@ class SettingsRepository(private val context: Context) {
 
         val widgetJson = prefs[Keys.WIDGET_LAYOUT_JSON]
         val widgets = if (widgetJson != null) {
+            // sanitizeWidgetConfigs() is mandatory: Gson turns fields missing from
+            // older JSON into runtime nulls, and the copy() calls below (and all
+            // later copies) would throw NPE otherwise (the 0.9.183 crash).
             val loaded = runCatching {
                 gson.fromJson<List<WidgetConfig>>(
                     widgetJson,
                     object : TypeToken<List<WidgetConfig>>() {}.type
                 )
-            }.getOrNull() ?: defaults.widgetLayout
+            }.getOrNull()?.sanitizeWidgetConfigs() ?: defaults.widgetLayout
             // Migrate: old widgets carrying a customBgColor but no bgMode → CUSTOM
             val migrated = loaded.map { w ->
                 if (w.customBgColor != null && w.bgMode == WidgetBgMode.DEFAULT) w.copy(bgMode = WidgetBgMode.CUSTOM) else w
@@ -266,17 +325,17 @@ class SettingsRepository(private val context: Context) {
             homePageAltLayout = prefs[Keys.HOME_PAGE_ALT_LAYOUT_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<List<WidgetConfig>>(json, object : com.google.gson.reflect.TypeToken<List<WidgetConfig>>() {}.type)
-                }.getOrNull()
+                }.getOrNull()?.sanitizeWidgetConfigs()
             } ?: defaults.homePageAltLayout,
             homePageLayout3 = prefs[Keys.HOME_PAGE_LAYOUT3_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<List<WidgetConfig>>(json, object : com.google.gson.reflect.TypeToken<List<WidgetConfig>>() {}.type)
-                }.getOrNull()
+                }.getOrNull()?.sanitizeWidgetConfigs()
             } ?: defaults.homePageLayout3,
             homePageLayout4 = prefs[Keys.HOME_PAGE_LAYOUT4_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<List<WidgetConfig>>(json, object : com.google.gson.reflect.TypeToken<List<WidgetConfig>>() {}.type)
-                }.getOrNull()
+                }.getOrNull()?.sanitizeWidgetConfigs()
             } ?: defaults.homePageLayout4,
             homePage       = (prefs[Keys.HOME_PAGE] ?: 0).coerceIn(0, 3),
             autoSwitchPages = prefs[Keys.AUTO_SWITCH_PAGES] ?: defaults.autoSwitchPages,
@@ -300,7 +359,75 @@ class SettingsRepository(private val context: Context) {
             dayNightMode     = prefs[Keys.DAY_NIGHT_MODE]?.let { runCatching { DayNightMode.valueOf(it) }.getOrNull() } ?: defaults.dayNightMode,
             showPip          = prefs[Keys.SHOW_PIP]         ?: defaults.showPip,
             pipAppPackage    = prefs[Keys.PIP_APP_PACKAGE]  ?: defaults.pipAppPackage,
-            radioPackage     = prefs[Keys.RADIO_PACKAGE]    ?: defaults.radioPackage
+            radioPackage     = prefs[Keys.RADIO_PACKAGE]    ?: defaults.radioPackage,
+            nwdRadioEnabled  = prefs[Keys.NWD_RADIO_ENABLED] ?: defaults.nwdRadioEnabled,
+            nwdRadioDebugMode = prefs[Keys.NWD_RADIO_DEBUG] ?: defaults.nwdRadioDebugMode,
+            radioPresetFolderUri = prefs[Keys.RADIO_PRESET_FOLDER] ?: defaults.radioPresetFolderUri,
+            radioPresetFolderUri2 = prefs[Keys.RADIO_PRESET_FOLDER_2] ?: defaults.radioPresetFolderUri2,
+            radioPresetFolderUri3 = prefs[Keys.RADIO_PRESET_FOLDER_3] ?: defaults.radioPresetFolderUri3,
+            radioLogoMode = prefs[Keys.RADIO_LOGO_MODE]?.coerceIn(0, 3) ?: defaults.radioLogoMode,
+            radioPresets     = prefs[Keys.RADIO_PRESETS_JSON]?.let { json ->
+                runCatching {
+                    gson.fromJson<List<RadioPreset>>(json, object : com.google.gson.reflect.TypeToken<List<RadioPreset>>() {}.type)
+                }.getOrNull()?.sanitizeRadioPresets()
+            } ?: defaults.radioPresets,
+            radioPresetsFm2  = prefs[Keys.RADIO_PRESETS_FM2_JSON]?.let { json ->
+                runCatching {
+                    gson.fromJson<List<RadioPreset>>(json, object : com.google.gson.reflect.TypeToken<List<RadioPreset>>() {}.type)
+                }.getOrNull()?.sanitizeRadioPresets()
+            } ?: defaults.radioPresetsFm2,
+            radioPresetsFm3  = prefs[Keys.RADIO_PRESETS_FM3_JSON]?.let { json ->
+                runCatching {
+                    gson.fromJson<List<RadioPreset>>(json, object : com.google.gson.reflect.TypeToken<List<RadioPreset>>() {}.type)
+                }.getOrNull()?.sanitizeRadioPresets()
+            } ?: defaults.radioPresetsFm3,
+            radioShowPresets = prefs[Keys.RADIO_SHOW_PRESETS] ?: defaults.radioShowPresets,
+            radioShowTuneBar = prefs[Keys.RADIO_SHOW_TUNE_BAR] ?: defaults.radioShowTuneBar,
+            radioShowRds     = prefs[Keys.RADIO_SHOW_RDS] ?: defaults.radioShowRds,
+            radioShowSeekButtons = prefs[Keys.RADIO_SHOW_SEEK] ?: defaults.radioShowSeekButtons,
+            radioShowStepButtons = prefs[Keys.RADIO_SHOW_STEP] ?: defaults.radioShowStepButtons,
+            radioHybridTuneButtons = prefs[Keys.RADIO_HYBRID] ?: defaults.radioHybridTuneButtons,
+            radioPresetCount = snapPresetCount(prefs[Keys.RADIO_PRESET_COUNT] ?: defaults.radioPresetCount),
+            radioPresetsShared = prefs[Keys.RADIO_PRESETS_SHARED] ?: defaults.radioPresetsShared,
+            radioShowPresetLabels = prefs[Keys.RADIO_SHOW_PRESET_LABELS] ?: defaults.radioShowPresetLabels,
+            radioBorderColor = prefs[Keys.RADIO_COLOR_BORDER]?.takeIf { it != -1 },
+            radioHeroColor   = prefs[Keys.RADIO_COLOR_HERO]?.takeIf { it != -1 },
+            radioFreqColor   = prefs[Keys.RADIO_COLOR_FREQ]?.takeIf { it != -1 },
+            radioPresetColor = prefs[Keys.RADIO_COLOR_PRESET]?.takeIf { it != -1 },
+            radioHeroFont = prefs[Keys.RADIO_HERO_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: defaults.radioHeroFont,
+            radioPsFont   = prefs[Keys.RADIO_PS_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: defaults.radioPsFont,
+            radioRdsFont  = prefs[Keys.RADIO_RDS_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: defaults.radioRdsFont,
+            radioPresetImageMode = prefs[Keys.RADIO_PRESET_INSET]?.let { runCatching { PresetImageMode.valueOf(it) }.getOrNull() } ?: defaults.radioPresetImageMode,
+            radioHeroFontScale = prefs[Keys.RADIO_HERO_FONT_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioHeroFontScale,
+            radioFreqFontScale = prefs[Keys.RADIO_FREQ_FONT_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioFreqFontScale,
+            radioRdsFontScale = prefs[Keys.RADIO_RDS_FONT_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioRdsFontScale,
+            radioHeroImageScale = prefs[Keys.RADIO_HERO_IMAGE_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioHeroImageScale,
+            radioShowHeroLogoBackground = prefs[Keys.RADIO_SHOW_HERO_LOGO_BG] ?: defaults.radioShowHeroLogoBackground,
+            radioMiniShowFrequency = prefs[Keys.RADIO_MINI_SHOW_FREQ] ?: defaults.radioMiniShowFrequency,
+            radioMiniShowBand     = prefs[Keys.RADIO_MINI_SHOW_BAND] ?: defaults.radioMiniShowBand,
+            radioMiniShowHero     = prefs[Keys.RADIO_MINI_SHOW_HERO] ?: defaults.radioMiniShowHero,
+            radioMiniShowHeroImage = prefs[Keys.RADIO_MINI_SHOW_HERO_IMG] ?: defaults.radioMiniShowHeroImage,
+            radioMiniShowPresets  = prefs[Keys.RADIO_MINI_SHOW_PRESETS] ?: defaults.radioMiniShowPresets,
+            radioMiniShowTuneControls = prefs[Keys.RADIO_MINI_SHOW_TUNE] ?: defaults.radioMiniShowTuneControls,
+            radioMiniShowTuneBar  = prefs[Keys.RADIO_MINI_SHOW_BAR] ?: defaults.radioMiniShowTuneBar,
+            radioMiniShowRds      = prefs[Keys.RADIO_MINI_SHOW_RDS] ?: defaults.radioMiniShowRds,
+            radioMiniHeroScale    = prefs[Keys.RADIO_MINI_HERO_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioMiniHeroScale,
+            radioMiniFreqScale    = prefs[Keys.RADIO_MINI_FREQ_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioMiniFreqScale,
+            radioMiniPresetScale  = prefs[Keys.RADIO_MINI_PRESET_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioMiniPresetScale,
+            radioMiniTuneMode     = prefs[Keys.RADIO_MINI_TUNE_MODE]?.let { runCatching { RadioTuneMode.valueOf(it) }.getOrNull() } ?: defaults.radioMiniTuneMode,
+            radioMiniPresetImageMode = prefs[Keys.RADIO_MINI_PRESET_INSET]?.let { runCatching { PresetImageMode.valueOf(it) }.getOrNull() } ?: defaults.radioMiniPresetImageMode,
+            radioMiniBorderColor = prefs[Keys.RADIO_MINI_COLOR_BORDER]?.takeIf { it != -1 },
+            radioMiniHeroColor   = prefs[Keys.RADIO_MINI_COLOR_HERO]?.takeIf { it != -1 },
+            radioMiniFreqColor   = prefs[Keys.RADIO_MINI_COLOR_FREQ]?.takeIf { it != -1 },
+            radioMiniPresetColor = prefs[Keys.RADIO_MINI_COLOR_PRESET]?.takeIf { it != -1 },
+            radioMiniHeroFont = prefs[Keys.RADIO_MINI_HERO_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: defaults.radioMiniHeroFont,
+            radioMiniHeroImageScale = prefs[Keys.RADIO_MINI_HERO_IMAGE_SCALE]?.coerceIn(0.5f, 2.5f) ?: defaults.radioMiniHeroImageScale,
+            radioMiniShowHeroLogoBackground = prefs[Keys.RADIO_MINI_SHOW_HERO_LOGO_BG] ?: defaults.radioMiniShowHeroLogoBackground,
+            radioMiniSizeOverrides = prefs[Keys.RADIO_MINI_SIZE_OVERRIDES]?.let { json ->
+                runCatching {
+                    gson.fromJson<List<RadioMiniSizeOverride>>(json, object : com.google.gson.reflect.TypeToken<List<RadioMiniSizeOverride>>() {}.type)
+                }.getOrNull()
+            } ?: defaults.radioMiniSizeOverrides
         )
 
     private fun readLayoutTheme(prefs: Preferences, defaults: AppSettings, s: AppSettings): AppSettings =
@@ -320,7 +447,9 @@ class SettingsRepository(private val context: Context) {
             soundboardPads   = prefs[Keys.SOUNDBOARD_PADS_JSON]?.let {
                 runCatching {
                     val list = gson.fromJson<List<SoundPadConfig>>(it, object : com.google.gson.reflect.TypeToken<List<SoundPadConfig>>() {}.type)
-                    list?.map { pad ->
+                    // Sanitize first: `synthType` may be a runtime null in JSON
+                    // written before that field existed, and `.lowercase()` would NPE.
+                    list?.sanitizeSoundboardPads()?.map { pad ->
                         when (pad.synthType.lowercase().trim()) {
                             "mario_jump", "horn", "beep", "alert" -> pad.copy(label = if (pad.label == "mario_jump" || pad.label == "jump") "doc" else pad.label, synthType = "whats_up_doc")
                             "mario_coin", "kick", "snare", "bass" -> pad.copy(label = if (pad.label == "mario_coin" || pad.label == "coin") "be_back" else pad.label, synthType = "adhimahadi_arnold_ill_be_back_8276")
@@ -457,17 +586,17 @@ class SettingsRepository(private val context: Context) {
             widgetContentAlt      = prefs[Keys.WIDGET_CONTENT_ALT_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<WidgetContent>(json, WidgetContent::class.java)
-                }.getOrNull()
+                }.getOrNull()?.sanitized()
             },
             widgetContentAlt2     = prefs[Keys.WIDGET_CONTENT_ALT2_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<WidgetContent>(json, WidgetContent::class.java)
-                }.getOrNull()
+                }.getOrNull()?.sanitized()
             },
             widgetContentAlt3     = prefs[Keys.WIDGET_CONTENT_ALT3_JSON]?.let { json ->
                 runCatching {
                     gson.fromJson<WidgetContent>(json, WidgetContent::class.java)
-                }.getOrNull()
+                }.getOrNull()?.sanitized()
             },
             floatingPanelEnabled  = prefs[Keys.FLOATING_PANEL_ENABLED] ?: defaults.floatingPanelEnabled,
             floatingPanelActions  = prefs[Keys.FLOATING_PANEL_ACTIONS_JSON]?.let { json ->
@@ -485,6 +614,7 @@ class SettingsRepository(private val context: Context) {
             nowPlayingLogoScale     = prefs[Keys.NOW_PLAYING_LOGO_SCALE]?.coerceIn(0.5f, 1f) ?: defaults.nowPlayingLogoScale,
             nowPlayingLogoDim       = prefs[Keys.NOW_PLAYING_LOGO_DIM]?.coerceIn(0f, 0.8f) ?: defaults.nowPlayingLogoDim,
             nowPlayingArtBlend      = prefs[Keys.NOW_PLAYING_ART_BLEND]?.coerceIn(0f, 1f) ?: defaults.nowPlayingArtBlend,
+            nowPlayingNwdRadio      = prefs[Keys.NOW_PLAYING_NWD_RADIO] ?: defaults.nowPlayingNwdRadio,
             floatingPanelScale    = prefs[Keys.FLOATING_PANEL_SCALE]?.coerceIn(0.5f, 2f) ?: defaults.floatingPanelScale,
             floatingPanelOpacity  = prefs[Keys.FLOATING_PANEL_OPACITY]?.coerceIn(0f, 1f) ?: defaults.floatingPanelOpacity,
             floatingPanelVertical = prefs[Keys.FLOATING_PANEL_VERTICAL] ?: defaults.floatingPanelVertical,
@@ -504,6 +634,9 @@ class SettingsRepository(private val context: Context) {
             profileHotspotSsids  = prefs[Keys.PROFILE_HOTSPOT_JSON]?.let { json ->
                 runCatching { gson.fromJson<List<String>>(json, object : TypeToken<List<String>>() {}.type) }.getOrNull()
             }?.let { ssids -> (ssids + listOf("", "", "", "")).take(4) } ?: defaults.profileHotspotSsids,
+            profileLocks         = prefs[Keys.PROFILE_LOCKS_JSON]?.let { json ->
+                runCatching { gson.fromJson<List<Boolean>>(json, object : TypeToken<List<Boolean>>() {}.type) }.getOrNull()
+            }?.let { locks -> (locks + List(4) { false }).take(4) } ?: defaults.profileLocks,
             retroThemeEnabled    = prefs[Keys.RETRO_THEME_ENABLED] ?: defaults.retroThemeEnabled
         )
 
@@ -575,6 +708,58 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SHOW_PIP]           = s.showPip
             prefs[Keys.PIP_APP_PACKAGE]    = s.pipAppPackage
             prefs[Keys.RADIO_PACKAGE]      = s.radioPackage
+            prefs[Keys.NWD_RADIO_ENABLED]  = s.nwdRadioEnabled
+            prefs[Keys.NWD_RADIO_DEBUG]    = s.nwdRadioDebugMode
+            prefs[Keys.RADIO_PRESET_FOLDER] = s.radioPresetFolderUri
+            prefs[Keys.RADIO_PRESET_FOLDER_2] = s.radioPresetFolderUri2
+            prefs[Keys.RADIO_PRESET_FOLDER_3] = s.radioPresetFolderUri3
+            prefs[Keys.RADIO_LOGO_MODE] = s.radioLogoMode
+            prefs[Keys.RADIO_PRESETS_JSON] = gson.toJson(s.radioPresets)
+            prefs[Keys.RADIO_PRESETS_FM2_JSON] = gson.toJson(s.radioPresetsFm2)
+            prefs[Keys.RADIO_PRESETS_FM3_JSON] = gson.toJson(s.radioPresetsFm3)
+            prefs[Keys.RADIO_SHOW_PRESETS] = s.radioShowPresets
+            prefs[Keys.RADIO_SHOW_TUNE_BAR] = s.radioShowTuneBar
+            prefs[Keys.RADIO_SHOW_RDS]     = s.radioShowRds
+            prefs[Keys.RADIO_SHOW_SEEK]    = s.radioShowSeekButtons
+            prefs[Keys.RADIO_SHOW_STEP]    = s.radioShowStepButtons
+            prefs[Keys.RADIO_HYBRID]       = s.radioHybridTuneButtons
+            prefs[Keys.RADIO_PRESET_COUNT] = s.radioPresetCount
+            prefs[Keys.RADIO_PRESETS_SHARED] = s.radioPresetsShared
+            prefs[Keys.RADIO_SHOW_PRESET_LABELS] = s.radioShowPresetLabels
+            prefs[Keys.RADIO_COLOR_BORDER] = s.radioBorderColor ?: -1
+            prefs[Keys.RADIO_COLOR_HERO]   = s.radioHeroColor ?: -1
+            prefs[Keys.RADIO_COLOR_FREQ]   = s.radioFreqColor ?: -1
+            prefs[Keys.RADIO_COLOR_PRESET] = s.radioPresetColor ?: -1
+            prefs[Keys.RADIO_HERO_FONT]    = s.radioHeroFont.name
+            prefs[Keys.RADIO_PS_FONT]      = s.radioPsFont.name
+            prefs[Keys.RADIO_RDS_FONT]     = s.radioRdsFont.name
+            prefs[Keys.RADIO_PRESET_INSET] = s.radioPresetImageMode.name
+            prefs[Keys.RADIO_HERO_FONT_SCALE] = s.radioHeroFontScale
+            prefs[Keys.RADIO_FREQ_FONT_SCALE] = s.radioFreqFontScale
+            prefs[Keys.RADIO_RDS_FONT_SCALE]  = s.radioRdsFontScale
+            prefs[Keys.RADIO_HERO_IMAGE_SCALE] = s.radioHeroImageScale
+            prefs[Keys.RADIO_SHOW_HERO_LOGO_BG] = s.radioShowHeroLogoBackground
+            prefs[Keys.RADIO_MINI_SHOW_FREQ]   = s.radioMiniShowFrequency
+            prefs[Keys.RADIO_MINI_SHOW_BAND]   = s.radioMiniShowBand
+            prefs[Keys.RADIO_MINI_SHOW_HERO]   = s.radioMiniShowHero
+            prefs[Keys.RADIO_MINI_SHOW_HERO_IMG] = s.radioMiniShowHeroImage
+            prefs[Keys.RADIO_MINI_SHOW_PRESETS] = s.radioMiniShowPresets
+            prefs[Keys.RADIO_MINI_SHOW_TUNE]   = s.radioMiniShowTuneControls
+            prefs[Keys.RADIO_MINI_SHOW_BAR]    = s.radioMiniShowTuneBar
+            prefs[Keys.RADIO_MINI_SHOW_RDS]    = s.radioMiniShowRds
+            prefs[Keys.RADIO_MINI_HERO_SCALE]  = s.radioMiniHeroScale
+            prefs[Keys.RADIO_MINI_FREQ_SCALE]  = s.radioMiniFreqScale
+            prefs[Keys.RADIO_MINI_PRESET_SCALE] = s.radioMiniPresetScale
+            prefs[Keys.RADIO_MINI_TUNE_MODE]   = s.radioMiniTuneMode.name
+            prefs[Keys.RADIO_MINI_PRESET_INSET] = s.radioMiniPresetImageMode.name
+            prefs[Keys.RADIO_MINI_COLOR_BORDER] = s.radioMiniBorderColor ?: -1
+            prefs[Keys.RADIO_MINI_COLOR_HERO]   = s.radioMiniHeroColor ?: -1
+            prefs[Keys.RADIO_MINI_COLOR_FREQ]   = s.radioMiniFreqColor ?: -1
+            prefs[Keys.RADIO_MINI_COLOR_PRESET] = s.radioMiniPresetColor ?: -1
+            prefs[Keys.RADIO_MINI_HERO_FONT]   = s.radioMiniHeroFont.name
+            prefs[Keys.RADIO_MINI_HERO_IMAGE_SCALE] = s.radioMiniHeroImageScale
+            prefs[Keys.RADIO_MINI_SHOW_HERO_LOGO_BG] = s.radioMiniShowHeroLogoBackground
+            prefs[Keys.RADIO_MINI_SIZE_OVERRIDES] = gson.toJson(s.radioMiniSizeOverrides)
             prefs[Keys.ONBOARDING_COMPLETED] = s.onboardingCompleted
             prefs[Keys.ONBOARDING_VERSION]   = s.onboardingVersion
             prefs[Keys.SHOW_VITALS]        = s.showVitals
@@ -676,6 +861,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.NOW_PLAYING_LOGO_SCALE]   = s.nowPlayingLogoScale
             prefs[Keys.NOW_PLAYING_LOGO_DIM]     = s.nowPlayingLogoDim
             prefs[Keys.NOW_PLAYING_ART_BLEND]    = s.nowPlayingArtBlend
+            prefs[Keys.NOW_PLAYING_NWD_RADIO]    = s.nowPlayingNwdRadio
             prefs[Keys.FLOATING_PANEL_SCALE]     = s.floatingPanelScale
             prefs[Keys.FLOATING_PANEL_OPACITY]   = s.floatingPanelOpacity
             prefs[Keys.FLOATING_PANEL_VERTICAL]  = s.floatingPanelVertical
@@ -691,6 +877,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PROFILE_NAMES_JSON]      = gson.toJson(s.profileNames)
             prefs[Keys.PROFILE_AUTO_SWITCH]     = s.profileAutoSwitchEnabled
             prefs[Keys.PROFILE_HOTSPOT_JSON]    = gson.toJson(s.profileHotspotSsids)
+            prefs[Keys.PROFILE_LOCKS_JSON]      = gson.toJson(s.profileLocks)
             prefs[Keys.RETRO_THEME_ENABLED]     = s.retroThemeEnabled
     }
 
@@ -703,22 +890,26 @@ class SettingsRepository(private val context: Context) {
      */
     suspend fun switchProfile(newProfile: Int) {
         val target = newProfile.coerceIn(0, 3)
-        val current = settingsFlow.first()
-        if (current.activeProfile == target) return
-
-        val currentJson = SettingsBackup.encode(current)
-
-        val targetKey = Keys.PROFILE_SNAPSHOT(target)
-        val targetJson = context.dataStore.data.first()[targetKey]
-        val loaded = targetJson?.let { runCatching { SettingsBackup.decode(it) }.getOrNull() }
-            ?: defaultProfileAppearance(target)
-
-        val merged = loaded
-            .withSharedFieldsFrom(current)
-            .copy(activeProfile = target)
-
+        // Do the whole switch inside ONE serialized edit, reading the active slot
+        // from the store (not from a stale settingsFlow.first() snapshot) so two
+        // overlapping switches can't write the outgoing profile to the wrong slot.
         context.dataStore.edit { prefs ->
-            prefs[Keys.PROFILE_SNAPSHOT(current.activeProfile)] = currentJson
+            val active = prefs[Keys.ACTIVE_PROFILE]?.coerceIn(0, 3) ?: 0
+            if (active == target) return@edit
+
+            val current = readSettings(prefs)
+            val currentJson = SettingsBackup.encode(current)
+
+            val targetKey = Keys.PROFILE_SNAPSHOT(target)
+            val targetJson = prefs[targetKey]
+            val loaded = targetJson?.let { runCatching { SettingsBackup.decode(it) }.getOrNull() }
+                ?: defaultProfileAppearance(target)
+
+            val merged = loaded
+                .withSharedFieldsFrom(current)
+                .copy(activeProfile = target)
+
+            prefs[Keys.PROFILE_SNAPSHOT(active)] = currentJson
             writeSettings(prefs, merged)
         }
     }
@@ -758,5 +949,75 @@ class SettingsRepository(private val context: Context) {
             if (s == current.activeProfile) writeSettings(prefs, merged)
         }
         return null
+    }
+
+    /**
+     * Reads a profile's full settings: the active profile comes from the flat
+     * keys, an inactive one from its snapshot (or a fresh default when it has
+     * never been used).
+     */
+    private suspend fun readProfileFor(slot: Int): AppSettings {
+        val s = slot.coerceIn(0, 3)
+        val current = settingsFlow.first()
+        if (s == current.activeProfile) return current
+        val json = context.dataStore.data.first()[Keys.PROFILE_SNAPSHOT(s)]
+        return json?.let { runCatching { SettingsBackup.decode(it) }.getOrNull() }
+            ?: defaultProfileAppearance(s)
+    }
+
+    /**
+     * Persists a full profile back to its slot. "Active" is decided from the
+     * ACTIVE_PROFILE key in the store — never from the `activeProfile` field on
+     * [value], because a stored snapshot legitimately carries `activeProfile ==
+     * its own slot` and would otherwise be mistaken for the live profile (which
+     * clobbered the flat settings and skipped the snapshot — the copy bug).
+     */
+    private suspend fun persistProfile(slot: Int, value: AppSettings) {
+        val s = slot.coerceIn(0, 3)
+        context.dataStore.edit { prefs ->
+            val active = prefs[Keys.ACTIVE_PROFILE] ?: 0
+            val normalized = value.copy(activeProfile = s)
+            if (s == active) {
+                writeSettings(prefs, normalized)
+            } else {
+                prefs[Keys.PROFILE_SNAPSHOT(s)] = SettingsBackup.encode(normalized)
+            }
+        }
+    }
+
+    /**
+     * Copies ONE screen (widget placement + properties + inner content) from one
+     * profile to another, replacing only the target screen. Everything else in
+     * both profiles is left untouched, and the source is never modified.
+     */
+    suspend fun copyScreen(fromProfile: Int, fromPage: Int, toProfile: Int, toPage: Int) {
+        val fp = fromProfile.coerceIn(0, 3)
+        val tp = toProfile.coerceIn(0, 3)
+        val fPage = fromPage.coerceIn(0, 3)
+        val tPage = toPage.coerceIn(0, 3)
+        if (fp == tp && fPage == tPage) return
+
+        val src = readProfileFor(fp)
+        val dst = readProfileFor(tp)
+        val snap = src.screenSnapshot(fPage)
+        val merged = dst.withScreenSnapshot(tPage, snap, enableWidgets = true)
+        persistProfile(tp, merged)
+    }
+
+    /**
+     * Copies all four screens from one profile to another, replacing the target
+     * profile's screens while leaving every other target setting (colors, names,
+     * gestures, sounds …) intact.
+     */
+    suspend fun copyAllScreens(fromProfile: Int, toProfile: Int) {
+        val fp = fromProfile.coerceIn(0, 3)
+        val tp = toProfile.coerceIn(0, 3)
+        if (fp == tp) return
+
+        val src = readProfileFor(fp)
+        val dst = readProfileFor(tp)
+        var merged = dst
+        for (p in 0..3) merged = merged.withScreenSnapshot(p, src.screenSnapshot(p), enableWidgets = true)
+        persistProfile(tp, merged)
     }
 }

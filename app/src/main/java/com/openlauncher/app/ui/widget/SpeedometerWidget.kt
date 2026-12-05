@@ -11,8 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +43,11 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/** Samples the smoothed speed for the animal sprite (~12 Hz — cheap and smooth). */
+private const val ANIMAL_SAMPLE_MS = 80L
+/** A new animal tier must hold this long before the sprite changes (anti-flicker). */
+private const val ANIMAL_DWELL_MS = 350L
 
 @Composable
 fun SpeedometerWidget(
@@ -144,6 +153,40 @@ fun SpeedometerWidget(
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize()) {
+                // ── Stable animal selection ───────────────────────────────────
+                // The sprite used to be picked straight from the instantaneous GPS
+                // speed. GPS speed wobbles a couple of km/h around every tier
+                // boundary, so the animal flickered (bear → bear via squirrel/boar)
+                // while the car was actually cruising. Smooth the speed and require a
+                // new tier to hold for a moment before the sprite changes.
+                val latestSpeed by rememberUpdatedState(speedKmh)
+                var smoothKmh  by remember { mutableFloatStateOf(speedKmh) }
+                var animalCell by remember { mutableIntStateOf(AnimalSprite.cellIndexForSpeed(speedKmh)) }
+                var pendingCell by remember { mutableIntStateOf(animalCell) }
+                var pendingSince by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(ANIMAL_SAMPLE_MS)
+                        val target = latestSpeed
+                        // Exponential smoothing — 0.30 converges in ~5 samples (~0.4 s).
+                        smoothKmh += (target - smoothKmh) * 0.30f
+                        if (!smoothKmh.isFinite()) smoothKmh = target
+                        val candidate = AnimalSprite.cellIndexForSpeed(smoothKmh)
+                        if (candidate == animalCell) {
+                            pendingCell = candidate
+                            pendingSince = 0L
+                        } else {
+                            val now = SystemClock.uptimeMillis()
+                            if (candidate != pendingCell) {
+                                pendingCell = candidate
+                                pendingSince = now
+                            } else if (pendingSince != 0L && now - pendingSince >= ANIMAL_DWELL_MS) {
+                                animalCell = candidate
+                                pendingSince = 0L
+                            }
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -153,7 +196,7 @@ fun SpeedometerWidget(
                         val cellW = bmp.width / AnimalSprite.COLUMNS
                         val cellH = bmp.height / AnimalSprite.ROWS
                         if (cellW <= 0 || cellH <= 0) return@Canvas
-                        val index = AnimalSprite.cellIndexForSpeed(speedKmh)
+                        val index = animalCell
                         val row = index / AnimalSprite.COLUMNS
                         val col = index % AnimalSprite.COLUMNS
                         // Fit the cell into the available area, preserving aspect

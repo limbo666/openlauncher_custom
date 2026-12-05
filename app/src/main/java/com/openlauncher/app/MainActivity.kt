@@ -51,7 +51,7 @@ import com.openlauncher.app.data.telegram.TelegramBot
 import com.openlauncher.app.model.NavDestination
 import com.openlauncher.app.service.FloatingPanelService
 import com.openlauncher.app.service.MediaListenerService
-import com.openlauncher.app.ui.components.CarDriveOverlay
+
 import com.openlauncher.app.ui.components.ParticleOverlay
 import com.openlauncher.app.ui.components.RadioChangePopup
 import com.openlauncher.app.ui.components.RetroDisplayOverlay
@@ -134,6 +134,12 @@ class MainActivity : ComponentActivity() {
         checkAndRequestLocationPermission()
 
         setContent {
+            // Toast channel for transient notices (profile lock, blocked edits, …).
+            LaunchedEffect(Unit) {
+                vm.toast.collect { msg ->
+                    android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
             val settingsLoaded by vm.settingsLoaded.collectAsStateWithLifecycle()
             val settings       by vm.settings.collectAsStateWithLifecycle()
             val nav            by vm.nav.collectAsStateWithLifecycle()
@@ -153,6 +159,7 @@ class MainActivity : ComponentActivity() {
             val isDayModeVM by vm.isDayMode.collectAsStateWithLifecycle()
             val isScreenBlanked by vm.isScreenBlanked.collectAsStateWithLifecycle()
             val hardwareRadio by vm.hardwareRadio.collectAsStateWithLifecycle()
+            val nwdRadioState by vm.nwdRadioState.collectAsStateWithLifecycle()
             val radioPopup by vm.radioPopup.collectAsStateWithLifecycle()
             val mediaSessions by MediaListenerService.sessions.collectAsStateWithLifecycle()
             val rearrangeMode by vm.rearrangeMode.collectAsStateWithLifecycle()
@@ -367,9 +374,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // System Back on any non-home screen returns to the launcher home page.
-            BackHandler(enabled = nav != NavDestination.HOME) {
-                vm.navigate(NavDestination.HOME)
+            // System Back returns to home; on the home screen it is consumed so the
+            // system never re-launches the launcher (which caused a visible reload flicker).
+            BackHandler {
+                if (nav != NavDestination.HOME) {
+                    vm.navigate(NavDestination.HOME)
+                }
             }
 
             val accent         = if (retroOn) RetroPrimary else Color(settings.accentColor)
@@ -446,12 +456,21 @@ class MainActivity : ComponentActivity() {
                         // Optional wallpaper layer (static image — also the fallback
                         // behind the video wallpaper if the video can't decode)
                         if (settings.wallpaperUri.isNotEmpty()) {
-                            AsyncImage(
-                                model              = android.net.Uri.parse(settings.wallpaperUri),
-                                contentDescription = null,
-                                contentScale       = androidx.compose.ui.layout.ContentScale.Crop,
-                                modifier           = Modifier.fillMaxSize()
-                            )
+                            // Re-key the image shortly after boot so a first attempt
+                            // that ran before the SAF grant / storage was ready is retried.
+                            var wallpaperRetry by remember { mutableIntStateOf(0) }
+                            LaunchedEffect(settings.wallpaperUri) {
+                                delay(1600)
+                                wallpaperRetry++
+                            }
+                            key(wallpaperRetry) {
+                                AsyncImage(
+                                    model              = android.net.Uri.parse(settings.wallpaperUri),
+                                    contentDescription = null,
+                                    contentScale       = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier           = Modifier.fillMaxSize()
+                                )
+                            }
                             Box(modifier = Modifier.fillMaxSize()
                                 .background(Color.Black.copy(alpha = settings.wallpaperDim)))
                         }
@@ -491,8 +510,20 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onShortcutClick = { slot ->
                                         val shortcut = settings.shortcuts.getOrNull(slot)
-                                        if (shortcut != null && shortcut.packageName.isNotEmpty()) {
-                                            vm.launchApp(shortcut.packageName)
+                                        if (shortcut != null) {
+                                            val page = shortcut.pageIndex
+                                            if (page != null && page in 0..3) {
+                                                vm.navigate(NavDestination.HOME)
+                                                vm.setHomePage(page)
+                                                // Optional side-effect so one tap both lands on
+                                                // the radio screen and brings its sound in.
+                                                // A request, never a toggle: repeat taps are safe.
+                                                if (shortcut.radioAudioOn) {
+                                                    vm.nwdRadio.setAudioSource(true)
+                                                }
+                                            } else if (shortcut.packageName.isNotEmpty()) {
+                                                vm.launchApp(shortcut.packageName)
+                                            }
                                         }
                                     },
                                     onShortcutAssignApp = { slot, pkg ->
@@ -500,6 +531,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onShortcutRemove     = { slot -> vm.removeShortcut(slot) },
                                     onShortcutSetIcon    = { slot, icon -> vm.setShortcutIcon(slot, icon) },
+                                    onShortcutSetPage    = { slot, page -> vm.setShortcutPage(slot, page) },
+                                    onShortcutSetAudioOn = { slot, on -> vm.setShortcutAudioOn(slot, on) },
                                     onReorder            = { from, to -> vm.reorderShortcut(from, to) }
                                 )
                             }
@@ -653,8 +686,10 @@ class MainActivity : ComponentActivity() {
                                         onLaunchApp           = { pkg -> vm.launchApp(pkg) },
                                         onSetWidgetBgColor    = { id, color -> vm.setWidgetBgColor(page, id, color) },
                                         onSetWidgetBgMode     = { id, mode -> vm.setWidgetBgMode(page, id, mode) },
+                                        onSetWidgetBgImage    = { id, uri -> vm.setWidgetBgImage(page, id, uri) },
                                         onSetAllWidgetsBgColor = { color -> vm.setAllWidgetsBgColor(color) },
                                         onSetAllWidgetsBgMode  = { mode -> vm.setAllWidgetsBgMode(mode) },
+                                        onSetAllWidgetsBgImage = { uri -> vm.setAllWidgetsBgImage(uri) },
                                         onSetMapType      = { type -> vm.updateSettings { copy(mapWidgetType = type) } },
                                         onToggleMapTraffic = { vm.updateSettings { copy(mapShowTraffic = !mapShowTraffic) } },
                                         onSetMapProvider  = { provider -> vm.updateSettings { copy(mapProvider = provider) } },
@@ -686,12 +721,16 @@ class MainActivity : ComponentActivity() {
                                         },
                                         carImageUri           = settings.carImageUri,
                                         carRestingVisible     = settings.displayAnimation && carPhase == LauncherViewModel.CarPhase.RESTING,
+                                        carDriving            = settings.displayAnimation && carPhase == LauncherViewModel.CarPhase.DRIVING,
+                                        onCarDriveDone        = { vm.clearCarPhase() },
                                         networkSpeed          = networkSpeed,
                                         soundSpectrum         = soundSpectrum,
                                         soundVisualizerAvailable = soundVisualizerAvailable,
                                         soundVisualizerHasSignal = soundVisualizerHasSignal,
                                         onSwitchProfile      = { id -> vm.switchProfile(id) },
-                                        profileSwitchedAt    = profileSwitchedAt
+                                        profileSwitchedAt    = profileSwitchedAt,
+                                        nwdRadioState        = nwdRadioState,
+                                        nwdRadio             = vm.nwdRadio
                                     )
                                             }
                                             }
@@ -718,11 +757,6 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
-                                        CarDriveOverlay(
-                                            carImageUri = settings.carImageUri,
-                                            active = settings.displayAnimation && carPhase == LauncherViewModel.CarPhase.DRIVING,
-                                            onDone = { vm.clearCarPhase() }
-                                        )
                                         RadioChangePopup(
                                             event = radioPopup,
                                             enabled = settings.showRadioPopup,
@@ -768,6 +802,10 @@ class MainActivity : ComponentActivity() {
                                         onSwitchProfile = { id -> vm.switchProfile(id) },
                                         onExportProfile = { slot, cb -> vm.exportProfile(slot, cb) },
                                         onImportProfile = { slot, json, cb -> vm.importProfile(slot, json, cb) },
+                                        onReorderScreens = { order -> vm.reorderScreens(order) },
+                                        onCopyScreen = { fp, fpage, tp, tpage -> vm.copyScreen(fp, fpage, tp, tpage) },
+                                        onCopyAllScreens = { fp, tp -> vm.copyAllScreens(fp, tp) },
+                                        onSetProfileLock = { p, locked -> vm.setProfileLock(p, locked) },
                                         apps = apps
                                     )
 
@@ -804,7 +842,8 @@ class MainActivity : ComponentActivity() {
                                         onRadioSeekUp = { vm.radioSeekUp() },
                                         onRadioSeekDown = { vm.radioSeekDown() },
                                         visualizerStatus = soundVisualizerStatus,
-                                        visualizerAvailable = soundVisualizerAvailable
+                                        visualizerAvailable = soundVisualizerAvailable,
+                                        nwdRadioState = nwdRadioState
                                     )
                                 }
                             }
@@ -961,9 +1000,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         FloatingPanelService.setLauncherVisible(true)
+        hideSoftKeyboard()
         vm.refreshConnectivity()
         vm.refreshBluetoothStatus()
         vm.refreshMedia()
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        window.decorView.clearFocus()
     }
 
     /**

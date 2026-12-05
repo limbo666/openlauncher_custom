@@ -45,10 +45,12 @@ import com.openlauncher.app.model.WeatherState
 import com.openlauncher.app.service.MediaListenerService
 import com.openlauncher.app.viewmodel.LauncherViewModel
 import com.openlauncher.app.util.FileLog
+import com.openlauncher.app.util.HeadUnitInspector
 import com.openlauncher.app.util.LocationData
 import com.openlauncher.app.util.SafeExport
 import com.openlauncher.app.util.TapSound
 import com.openlauncher.app.util.VolumeController
+import com.openlauncher.app.util.isNwdRadioSupported
 import kotlinx.coroutines.launch
 
 private enum class DiagStatus { OK, WARN, ERROR }
@@ -75,12 +77,30 @@ fun DiagnosticsScreen(
     onRadioSeekDown: () -> Unit = {},
     visualizerStatus: String = "",
     visualizerAvailable: Boolean = false,
+    nwdRadioState: org.nwdradio.launcher.RadioState? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isMediaConnected by MediaListenerService.isConnected.collectAsState()
 
     var refreshTick by remember { mutableIntStateOf(0) }
+
+    // ── Volume diagnostics (moved here from Volume Calibration) ───────────────
+    var snifferArmed by remember { mutableStateOf(false) }
+    val snifferEvents = remember { mutableStateListOf<String>() }
+    DisposableEffect(snifferArmed) {
+        if (snifferArmed) {
+            HeadUnitInspector.start(context) { event ->
+                snifferEvents.add(0, event)
+                if (snifferEvents.size > 40) snifferEvents.removeAt(snifferEvents.lastIndex)
+            }
+        } else {
+            HeadUnitInspector.stop()
+        }
+        onDispose { HeadUnitInspector.stop() }
+    }
+    var showAudioInfo by remember { mutableStateOf(false) }
+    val audioLayerInfo = remember(refreshTick) { VolumeController.collectAudioInfo(context) }
 
     // ── Local system checks (re-evaluated on manual refresh) ─────────────────
     val locationPermission = remember(refreshTick) {
@@ -187,7 +207,8 @@ fun DiagnosticsScreen(
                     "REPORT GENERATION FAILED: ${e}\n"
                 }
                 val mediaReport = buildMediaReport(sessions, apps, hardwareRadio, settings, visualizerAvailable, visualizerStatus)
-                val fullText = text + mediaReport
+                val nwdReport = buildNwdRadioReport(nwdRadioState)
+                val fullText = text + mediaReport + nwdReport
                 val exportError = SafeExport.write(context, uri, fullText, "status_report")
                 FileLog.log("Diagnostics", "report export len=${fullText.length} result=${exportError ?: "OK"}")
             }
@@ -421,6 +442,43 @@ fun DiagnosticsScreen(
                         Text("RADIO SEEK ▼", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.sp)
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                DiagSection("Volume Diagnostics", textColor, dividerColor) {
+                    DiagRow(
+                        "Knob sniffer",
+                        if (snifferArmed) "ARMED — turn the knob" else "STOPPED",
+                        if (snifferArmed) DiagStatus.OK else DiagStatus.WARN,
+                        textColor, subColor, ::dotColor, accent, isDayMode,
+                        onClick = { snifferArmed = !snifferArmed }
+                    )
+                    if (snifferEvents.isNotEmpty()) {
+                        Text(
+                            snifferEvents.take(10).joinToString("\n"),
+                            color = subColor,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 12.sp,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    DiagRow(
+                        "Audio layer",
+                        if (showAudioInfo) "HIDE" else "SHOW",
+                        DiagStatus.OK,
+                        textColor, subColor, ::dotColor, accent, isDayMode,
+                        onClick = { showAudioInfo = !showAudioInfo }
+                    )
+                    if (showAudioInfo) {
+                        Text(
+                            audioLayerInfo,
+                            color = subColor,
+                            fontSize = 8.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 11.sp,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -549,6 +607,27 @@ private fun isRadioLikePackage(pkg: String): Boolean {
     return "radio" in p || "fmradio" in p || "tuner" in p || p.endsWith(".fm") || ".fm." in p
 }
 
+/** Snapshot of the NWD tuner: band, station, hardware memory bank and preset slot. */
+private fun buildNwdRadioReport(state: org.nwdradio.launcher.RadioState?): String {
+    val sb = StringBuilder()
+    sb.appendLine()
+    sb.appendLine("NWD RADIO (hardware tuner)")
+    if (state == null) {
+        sb.appendLine("  State: not connected / no session")
+        return sb.toString()
+    }
+    sb.appendLine("  Connected: ${state.connected} | Band: ${state.bandLabel} (${state.band ?: "—"})")
+    sb.appendLine("  Frequency: ${state.frequency?.let { "%.2f MHz".format(java.util.Locale.ROOT, it / 100.0) } ?: "—"}")
+    sb.appendLine("  PS: ${state.rdsProgramService ?: "—"} | PTY: ${state.pty ?: "—"} | Stereo: ${state.stereo ?: "—"}")
+    sb.appendLine("  RT: ${state.rt ?: "—"}")
+    sb.appendLine("  Preset slot: ${state.presetPosition ?: "—"}")
+    sb.append("  Bank (${state.presets.size} slots): ")
+    sb.appendLine(state.presets.mapIndexed { i, f ->
+        "${i + 1}=${f?.let { "%.2f".format(java.util.Locale.ROOT, it / 100.0) } ?: "—"}"
+    }.joinToString("  "))
+    return sb.toString()
+}
+
 private fun buildMediaReport(
     sessions: List<NowPlayingState>,
     apps: List<AppInfo>,
@@ -612,6 +691,7 @@ private fun buildReport(
     sb.appendLine("  Model: ${Build.MODEL}")
     sb.appendLine("  Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
     sb.appendLine("  Vendor packages: $vendor")
+    sb.appendLine("  NWD radio tuner: enabled=${settings.nwdRadioEnabled} detected=${isNwdRadioSupported(context)}")
     sb.appendLine("  Resolution: ${screen.widthPx}x${screen.heightPx} px")
     sb.appendLine("  Density: ${screen.densityDpi} dpi (${screen.density}x)")
     sb.appendLine("  Scaled density: ${screen.scaledDensity}")

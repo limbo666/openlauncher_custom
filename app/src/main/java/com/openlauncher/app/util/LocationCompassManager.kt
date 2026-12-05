@@ -9,6 +9,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
@@ -33,6 +34,13 @@ fun normalizeLongitude(lon: Double): Double {
     return n
 }
 
+/** Fixes older than this are replays (cache / stale HAL buffer), never live updates. */
+private const val MAX_FIX_AGE_MS = 15_000L
+/** Above this the jump guard stops believing the distance/time ratio (325 km/h). */
+private const val MAX_PLAUSIBLE_SPEED_MPS = 90f
+/** Consecutive rejected fixes before we accept reality and resync. */
+private const val MAX_REJECTED_RUN = 5
+
 class LocationCompassManager(private val context: Context) {
 
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -51,6 +59,8 @@ class LocationCompassManager(private val context: Context) {
     private var bearingCos   = 1f   // initial: pointing north
     private var lastLocationForBearing: Location? = null
     private var lastEmittedBearing = 0f
+    /** Consecutive fixes dropped by the jump guard — resyncs after MAX_REJECTED_RUN. */
+    private var rejectedFixRun = 0
 
     init {
         // Restore cached location immediately on boot so widgets aren't blank
@@ -158,7 +168,11 @@ class LocationCompassManager(private val context: Context) {
         if (age !in 1..15_000) return null
         val distance = previous.distanceTo(current)
         if (distance < maxOf(8f, previous.accuracy + current.accuracy)) return null
-        return (distance / (age / 1000f)).takeIf { it >= 2f }
+        val speed = distance / (age / 1000f)
+        // Cap at a believable top speed: an out-of-order or replayed fix used to
+        // produce 4-figure km/h spikes, which is what made the speed widget's animal
+        // jump to the fastest tier (and back) for a frame.
+        return speed.takeIf { it >= 2f && it <= MAX_PLAUSIBLE_SPEED_MPS }
     }
 
     private fun travelHeading(previous: Location?, current: Location): Float? {
@@ -170,11 +184,30 @@ class LocationCompassManager(private val context: Context) {
         return (previous!!.bearingTo(current) % 360f + 360f) % 360f
     }
 
-    private fun acceptLocationFix(previous: LocationData?, timestamp: Long): Boolean {
+    private fun acceptLocationFix(previous: LocationData?, timestamp: Long, ageMs: Long): Boolean {
         if (timestamp < 0) return false
+        // Replayed fixes (getLastKnownLocation, a stale HAL buffer) are what made the
+        // map flash back to a previous spot for a fraction of a second before the next
+        // live fix corrected it. Anything older than this is not a live update.
+        if (previous != null && previous.elapsedRealtimeMs != 0L && ageMs > MAX_FIX_AGE_MS) return false
         if (previous == null || previous.elapsedRealtimeMs == 0L) return true
         if (timestamp < previous.elapsedRealtimeMs) return false
         return true
+    }
+
+    /**
+     * True when the distance from the last accepted fix is impossible for the elapsed
+     * time (well above any road speed). Cheap, accuracy-independent guard against the
+     * GPS "teleport" that used to drag every widget back to a previous position.
+     */
+    private fun isImplausibleJump(previous: LocationData?, lat: Double, lon: Double, ageMs: Long): Boolean {
+        if (previous == null || previous.elapsedRealtimeMs == 0L) return false
+        val metres = FloatArray(1)
+        Location.distanceBetween(previous.latitude, previous.longitude, lat, lon, metres)
+        val distance = metres[0]
+        // Start-up still needs to settle: allow a generous fixed floor.
+        val allowed = MAX_PLAUSIBLE_SPEED_MPS * (ageMs.coerceAtLeast(1_000L) / 1000f) + 200f
+        return distance > allowed
     }
 
     private val locationListener = object : LocationListener {
@@ -182,8 +215,27 @@ class LocationCompassManager(private val context: Context) {
             if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) return
             val normLat = loc.latitude.coerceIn(-90.0, 90.0)
             val normLon = normalizeLongitude(loc.longitude)
-            val fixTime = if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos / 1_000_000L else System.currentTimeMillis()
-            if (!acceptLocationFix(_location.value, fixTime)) return
+            // Age of the fix, measured on the elapsedRealtime clock. Every provider is
+            // put on ONE clock here: Location.getLastKnownLocation() and some HALs hand
+            // back fixes with elapsedRealtimeNanos == 0, and mixing that with
+            // System.currentTimeMillis() previously poisoned the ordering check so all
+            // later live fixes looked "older" and got dropped.
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val ageMs = if (loc.elapsedRealtimeNanos > 0L) {
+                nowElapsed - loc.elapsedRealtimeNanos / 1_000_000L
+            } else {
+                System.currentTimeMillis() - loc.time
+            }.coerceAtLeast(0L)
+            val fixTime = nowElapsed - ageMs
+            if (!acceptLocationFix(_location.value, fixTime, ageMs)) return
+            // A fix that implies an impossible jump is a GPS glitch (or a replayed
+            // cache entry): ignore it entirely so the map never swings away and back.
+            // A few rejections in a row means reality really did move (tunnel exit,
+            // long pause, tow truck) — resync instead of freezing the position.
+            if (isImplausibleJump(_location.value, normLat, normLon, ageMs)) {
+                if (++rejectedFixRun <= MAX_REJECTED_RUN) return
+            }
+            rejectedFixRun = 0
 
             val course = travelHeading(lastLocationForBearing, loc)
             val inferredSpeed = inferredTravelSpeed(lastLocationForBearing, loc)

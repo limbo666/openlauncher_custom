@@ -26,6 +26,10 @@ import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.SettingsInputAntenna
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +42,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.openlauncher.app.ui.theme.LocalHelpTextColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -51,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.openlauncher.app.model.NowPlayingState
 import com.openlauncher.app.service.MediaListenerService
 import com.openlauncher.app.util.TapSound
+import org.nwdradio.launcher.RadioState
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
@@ -59,6 +65,10 @@ import kotlinx.coroutines.delay
 // the radio presence must be stable before the widget auto-switches to the radio
 // deck — long enough to ride out a skip, short enough to feel instant.
 private const val RADIO_AUTO_SWITCH_DEBOUNCE_MS = 800L
+
+/** Source tabs are 20 dp tall and sit 4 dp from the top: clear them by 2 dp. */
+private val SOURCE_TAB_HEIGHT = 20.dp
+private val SOURCE_TAB_TOP_INSET = 26.dp
 
 @Composable
 fun NowPlayingWidget(
@@ -90,7 +100,17 @@ fun NowPlayingWidget(
     logoDim: Float = 0.25f,
     artBlend: Float = 0.7f,
     widgetBackground: Color = Color(0xFF0E0E12),
-    assignedRadioPackage: String = ""
+    assignedRadioPackage: String = "",
+    nwdRadioState: RadioState? = null,
+    nwdRadioMode: Boolean = false,
+    onNwdSeekUp: () -> Unit = {},
+    onNwdSeekDown: () -> Unit = {},
+    onNwdStepUp: () -> Unit = {},
+    onNwdStepDown: () -> Unit = {},
+    onNwdChangeBand: () -> Unit = {},
+    onNwdSetLocalSeek: (Boolean) -> Unit = {},
+    onNwdSetAudioSource: (Boolean) -> Unit = {},
+    onNwdReturnToFm: () -> Unit = {}
 ) {
     val context     = LocalContext.current
     val isConnected by MediaListenerService.isConnected.collectAsState()
@@ -122,6 +142,32 @@ fun NowPlayingWidget(
         if (stableRadioPresence) selectedSource = "FM/AM Radio"
         else if (selectedSource == "FM/AM Radio") selectedSource = "Any Player"
     }
+    // When NWD-radio mode is on, the RADIO tab is the whole point — pin it.
+    LaunchedEffect(nwdRadioMode) {
+        if (nwdRadioMode) selectedSource = "FM/AM Radio"
+    }
+
+    // Does the embedded tuner own the audio right now? The vendor publishes the MCU's
+    // current input as mcu_current_source; the controller surfaces it as audioSource
+    // (4 = radio). This is a real "the sound is coming from the tuner" signal, so the
+    // panel no longer has to guess from media sessions — that guessing is what left it
+    // showing a player/stale station while the radio was playing.
+    val radioLive = nwdRadioMode &&
+        nwdRadioState?.connected == true &&
+        (nwdRadioState?.audioSource ?: -1) == 4
+    // Debounced like the media-session presence: a momentary source flap must not yank
+    // the panel away from whatever the driver is looking at.
+    val stableRadioAudio by produceState(false, radioLive) {
+        if (radioLive) {
+            delay(RADIO_AUTO_SWITCH_DEBOUNCE_MS)
+            value = true
+        } else {
+            value = false
+        }
+    }
+    LaunchedEffect(stableRadioAudio) {
+        if (stableRadioAudio) selectedSource = "FM/AM Radio"
+    }
 
     Box(
         modifier = modifier
@@ -130,29 +176,52 @@ fun NowPlayingWidget(
     ) {
         // 1. CONDITIONAL VIEW TOGGLE
         if (selectedSource == "FM/AM Radio") {
-            // Real-tuner radio deck — mirrors the MCU or the radio app's session
+            // Radio deck: NWD tuner control when the NWD-radio mode is on, else the
+            // older media-session / MCU mirror.
+            //
+            // The RADIO deck starts with a chip strip whose right-hand group (logo area /
+            // DX / AUDIO) ends exactly where the PLAYER|RADIO source tabs sit, so the two
+            // used to draw on top of each other. Reserve the tab band at the top instead.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = SOURCE_TAB_TOP_INSET, bottom = 6.dp)
             ) {
-                RadioDeck(
-                    accent = accent,
-                    isDayMode = isDayMode,
-                    customContentColor = customContentColor,
-                    hardwareRadio = hardwareRadio,
-                    onLaunchHardwareRadio = onLaunchHardwareRadio,
-                    onStopHardwareRadio = onStopHardwareRadio,
-                    onRadioSeekUp = onRadioSeekUp,
-                    onRadioSeekDown = onRadioSeekDown,
-                    onRadioCycleFm = onRadioCycleFm,
-                    onRadioSwitchAm = onRadioSwitchAm,
-                    onRadioTune = onRadioTune,
-                    onAssignRadio = onAssignRadio,
-                    showRadioBands = showRadioBands,
-                    assignedRadioPackage = assignedRadioPackage,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (nwdRadioMode) {
+                    NwdRadioDeck(
+                        state = nwdRadioState,
+                        accent = accent,
+                        isDayMode = isDayMode,
+                        customContentColor = customContentColor,
+                        onSeekUp = onNwdSeekUp,
+                        onSeekDown = onNwdSeekDown,
+                        onStepUp = onNwdStepUp,
+                        onStepDown = onNwdStepDown,
+                        onChangeBand = onNwdChangeBand,
+                        onSetLocalSeek = onNwdSetLocalSeek,
+                        onSetAudioSource = onNwdSetAudioSource,
+                        onReturnToFm = onNwdReturnToFm,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    RadioDeck(
+                        accent = accent,
+                        isDayMode = isDayMode,
+                        customContentColor = customContentColor,
+                        hardwareRadio = hardwareRadio,
+                        onLaunchHardwareRadio = onLaunchHardwareRadio,
+                        onStopHardwareRadio = onStopHardwareRadio,
+                        onRadioSeekUp = onRadioSeekUp,
+                        onRadioSeekDown = onRadioSeekDown,
+                        onRadioCycleFm = onRadioCycleFm,
+                        onRadioSwitchAm = onRadioSwitchAm,
+                        onRadioTune = onRadioTune,
+                        onAssignRadio = onAssignRadio,
+                        showRadioBands = showRadioBands,
+                        assignedRadioPackage = assignedRadioPackage,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         } else {
             // Standard Elegant Modern Media Player
@@ -211,12 +280,132 @@ fun NowPlayingWidget(
                 label = "RADIO", selected = selectedSource == "FM/AM Radio",
                 accent = accent, activeBg = segActiveBg, inactiveBg = segInactiveBg,
                 activeText = segActiveText, dimText = segDimText, border = segBorder,
+                live = radioLive,
                 onClick = { selectedSource = "FM/AM Radio"; TapSound.play() }
             )
         }
     }
 }
 
+
+/**
+ * NWD-radio deck for the NOW PLAYING widget: a compact, consistent tuner control
+ * (band strip + live frequency + station name + seek/step chevrons) reusing the
+ * same shared radio components as the full RADIO / RADIO MINI widgets.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NwdRadioDeck(
+    state: RadioState?,
+    accent: Color,
+    isDayMode: Boolean,
+    customContentColor: Color?,
+    onSeekUp: () -> Unit,
+    onSeekDown: () -> Unit,
+    onStepUp: () -> Unit,
+    onStepDown: () -> Unit,
+    onChangeBand: () -> Unit,
+    onSetLocalSeek: (Boolean) -> Unit,
+    onSetAudioSource: (Boolean) -> Unit,
+    onReturnToFm: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isLightMode = isDayMode || (customContentColor != null && customContentColor.luminance() < 0.5f)
+    val contentColor = customContentColor ?: if (isLightMode) Color(0xFF16181C) else Color(0xFFEDEFF2)
+    val dimColor = customContentColor?.copy(alpha = 0.60f) ?: if (isLightMode) Color(0xFF555555) else Color(0xFF8A8F98)
+    val borderColor = customContentColor?.copy(alpha = 0.30f) ?: if (isLightMode) Color(0xFFB9BEC4) else Color(0xFF2B2F35)
+    val chipInactiveBg = if (isLightMode) Color(0xFFE8EBEF) else Color(0xFF23262B)
+    val chipActiveText = if (accent.luminance() > 0.5f) Color(0xFF141414) else Color.White
+
+    val connected = state?.connected == true
+    val canTune = state?.canTuneFm == true
+    val freq = state?.frequency
+    val waiting = connected && (freq == null || freq <= 0)
+
+    when {
+        state == null -> CenterNotice(
+            icon = Icons.Default.SettingsInputAntenna,
+            title = "RADIO UNAVAILABLE",
+            detail = "Enable the NWD tuner in Settings → Launcher → Head-Unit Radio",
+            accent = accent, contentColor = contentColor, dimColor = dimColor
+        )
+        !connected -> CenterNotice(
+            icon = Icons.Default.Radio,
+            title = state.connectionMessage.uppercase(),
+            detail = "Waiting for the head unit's radio service…",
+            accent = accent, contentColor = contentColor, dimColor = dimColor
+        )
+        state.isAm -> ReturnToFmPanel(
+            state = state, accent = accent,
+            contentColor = contentColor, dimColor = dimColor,
+            onReturnToFm = onReturnToFm,
+            modifier = modifier.fillMaxSize()
+        )
+        else -> BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+            // The NOW PLAYING tile is resizable, so this deck must shrink with it. The
+            // seek/step chevrons and the frequency used fixed sizes, so a narrowed tile
+            // pushed the row past the right edge and got clipped.
+            val deckCompact = maxWidth < 300.dp || maxHeight < 130.dp
+            val glyphScale  = (maxWidth.value / 360f).coerceIn(0.6f, 1f)
+            val freqSp      = (32f * (maxWidth.value / 340f).coerceIn(0.55f, 1f)).coerceAtLeast(15f)
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                StatusStrip(
+                    state = state, accent = accent,
+                    contentColor = contentColor, dimColor = dimColor,
+                    borderColor = borderColor, chipInactiveBg = chipInactiveBg,
+                    chipActiveText = chipActiveText, compact = true,
+                    showRds = true, psFont = FontFamily.Default,
+                    onSetLocalSeek = onSetLocalSeek, onSetAudioSource = onSetAudioSource,
+                    onChangeBand = onChangeBand
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ArrowGlyph(Icons.Filled.KeyboardDoubleArrowLeft, "Seek down", canTune, accent, dimColor, 30.dp * glyphScale, 48.dp * glyphScale) { onSeekDown() }
+                        if (!deckCompact) {
+                            ArrowGlyph(Icons.Filled.ChevronLeft, "Step down", canTune, accent, dimColor, 22.dp * glyphScale, 36.dp * glyphScale) { onStepDown() }
+                        }
+                        Spacer(Modifier.width(10.dp * glyphScale))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (waiting) "Wait" else formatRadioFrequency(freq ?: 0),
+                                color = accent,
+                                fontSize = freqSp.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                            val ps = state.rdsProgramService?.takeIf { it.isNotBlank() }
+                            if (!ps.isNullOrBlank()) {
+                                Text(
+                                    text = ps,
+                                    color = dimColor,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp * glyphScale))
+                        if (!deckCompact) {
+                            ArrowGlyph(Icons.Filled.ChevronRight, "Step up", canTune, accent, dimColor, 22.dp * glyphScale, 36.dp * glyphScale) { onStepUp() }
+                        }
+                        ArrowGlyph(Icons.Filled.KeyboardDoubleArrowRight, "Seek up", canTune, accent, dimColor, 30.dp * glyphScale, 48.dp * glyphScale) { onSeekUp() }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Radio deck backed by a REAL tuner only — either the vendor MCU (full control,
@@ -553,26 +742,39 @@ private fun SourceTab(
     activeText: Color,
     dimText: Color,
     border: Color,
+    // Small corner dot shown while audio is actually coming from this source. It is a
+    // badge rather than a "● " prefix on the label, because the extra character widened
+    // the chip enough to collide with the radio deck's own chips.
+    live: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .height(20.dp)
+            .height(SOURCE_TAB_HEIGHT)
             .clip(RoundedCornerShape(3.dp))
             .background(if (selected) activeBg else inactiveBg)
             .border(1.dp, if (selected) accent.copy(alpha = 0.7f) else border, RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp)
     ) {
         Text(
-            label,
+            text = label,
             color = if (selected) activeText else dimText,
             fontSize = 7.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.5.sp,
+            modifier = Modifier.padding(horizontal = 8.dp)
         )
+        if (live) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 2.dp, end = 2.dp)
+                    .size(3.5.dp)
+                    .background(if (selected) activeText else accent, CircleShape)
+            )
+        }
     }
 }
 

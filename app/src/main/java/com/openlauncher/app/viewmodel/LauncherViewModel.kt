@@ -34,6 +34,9 @@ import com.openlauncher.app.data.WeatherProvider
 import com.openlauncher.app.data.WidgetBgMode
 import com.openlauncher.app.data.WidgetConfig
 import com.openlauncher.app.data.activeWidgetIds
+import com.openlauncher.app.data.applyScreenOrder
+import com.openlauncher.app.data.isProfileLocked
+import com.openlauncher.app.data.withProfileLock
 import com.openlauncher.app.data.computeWidgetMove
 import com.openlauncher.app.data.withWidgetContent
 import com.openlauncher.app.data.widgetContentFor
@@ -49,7 +52,9 @@ import com.openlauncher.app.model.NavDestination
 import com.openlauncher.app.model.NowPlayingState
 import com.openlauncher.app.model.WeatherState
 import com.openlauncher.app.service.MediaListenerService
+import com.openlauncher.app.util.NwdRadioBridge
 import com.openlauncher.app.util.FileLog
+import org.nwdradio.launcher.RadioState
 import com.openlauncher.app.util.LocationCompassManager
 import com.openlauncher.app.util.NetworkSpeedManager
 import com.openlauncher.app.util.SoundVisualizerManager
@@ -59,6 +64,7 @@ import com.openlauncher.app.util.LocationData
 import com.openlauncher.app.util.musicStartupPackage
 import com.openlauncher.app.util.selectMediaSession
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 
 // ── Radio frequency helpers (file-private) ────────────────────────────────────
@@ -132,7 +138,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .onEach { _settingsLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
+    // ── NWD radio tuner (device-gated, opt-in) ─────────────────────────────────
+    val nwdRadio = NwdRadioBridge()
+    val nwdRadioState: StateFlow<RadioState?> = nwdRadio.state
+    val nwdRadioSupported: Boolean get() = nwdRadio.supported
+
     init {
+        // Bind/unbind the NWD tuner with the feature gate (main-thread owner).
+        // The hidden debug override (simulated tuner, no vendor hardware) is
+        // applied through the same collector so toggling it takes effect live.
+        viewModelScope.launch {
+            settings
+                .map { it.nwdRadioEnabled to it.nwdRadioDebugMode }
+                .distinctUntilChanged()
+                .collect { (enabled, debug) ->
+                    nwdRadio.detect(getApplication())
+                    nwdRadio.setDebugEnabled(enabled && debug)
+                    if (enabled) {
+                        nwdRadio.start(getApplication())
+                    } else {
+                        nwdRadio.stop()
+                    }
+                }
+        }
         viewModelScope.launch {
             settings
                 .map { it.advancedWeatherIcons }
@@ -178,7 +206,50 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun importProfile(slot: Int, json: String, onResult: (String?) -> Unit) {
+        val s = slot.coerceIn(0, 3)
+        if (settings.value.isProfileLocked(s)) {
+            onResult("Profile ${s + 1} is locked")
+            return
+        }
         viewModelScope.launch { onResult(settingsRepo.importProfile(slot, json)) }
+    }
+
+    // ── Transient user-facing notices (Android toast) ──────────────────────────
+    private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val toast: SharedFlow<String> = _toast
+    fun showToast(message: String) { _toast.tryEmit(message) }
+
+    /** Lock/unlock a profile against layout edits and screen-copy overwrites. */
+    fun setProfileLock(profile: Int, locked: Boolean) {
+        val p = profile.coerceIn(0, 3)
+        updateSettings { withProfileLock(p, locked) }
+        showToast(if (locked) "Profile ${p + 1} locked" else "Profile ${p + 1} unlocked")
+    }
+
+    /**
+     * Layout-mutation guard. Returns true (and fires a toast) when [profile] is
+     * locked, so callers can return early and leave the layout untouched.
+     */
+    private fun blockIfLocked(profile: Int = settings.value.activeProfile): Boolean {
+        if (!settings.value.isProfileLocked(profile)) return false
+        showToast("Profile ${profile.coerceIn(0, 3) + 1} is locked — unlock it in Settings → Profiles to edit the layout")
+        return true
+    }
+
+    /** Reorders the four screens of the active profile. [order] is a permutation of 0..3. */
+    fun reorderScreens(order: List<Int>) {
+        if (blockIfLocked()) return
+        updateSettings { applyScreenOrder(order) }
+    }
+
+    fun copyScreen(fromProfile: Int, fromPage: Int, toProfile: Int, toPage: Int) {
+        if (blockIfLocked(toProfile)) return
+        viewModelScope.launch { settingsRepo.copyScreen(fromProfile, fromPage, toProfile, toPage) }
+    }
+
+    fun copyAllScreens(fromProfile: Int, toProfile: Int) {
+        if (blockIfLocked(toProfile)) return
+        viewModelScope.launch { settingsRepo.copyAllScreens(fromProfile, toProfile) }
     }
 
     // ── Screen Blanking / Night Blackout ───────────────────────────────────────
@@ -201,7 +272,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 list[slot] = existing.copy(
                     packageName = app.packageName,
                     label = app.appName,
-                    customIconOverride = existing.customIconOverride ?: if (existing.defaultIcon != DefaultShortcutIcon.NONE) existing.defaultIcon else null
+                    customIconOverride = existing.customIconOverride ?: if (existing.defaultIcon != DefaultShortcutIcon.NONE) existing.defaultIcon else null,
+                    // The audio side-effect is a page-shortcut feature only.
+                    radioAudioOn = false
                 )
             })
         }
@@ -232,6 +305,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateSettings {
             copy(shortcuts = shortcuts.toMutableList().also { list ->
                 if (slot in list.indices) list[slot] = list[slot].copy(customIconOverride = icon)
+            })
+        }
+    }
+
+    fun setShortcutPage(slot: Int, page: Int) {
+        updateSettings {
+            copy(shortcuts = shortcuts.toMutableList().also { list ->
+                while (list.size <= slot) list.add(ShortcutConfig())
+                val letter = ('A'.code + page.coerceIn(0, 3)).toChar()
+                list[slot] = list[slot].copy(
+                    packageName = "",
+                    label = "Screen $letter",
+                    pageIndex = page,
+                    defaultIcon = DefaultShortcutIcon.DASHBOARD,
+                    customIconOverride = null
+                )
+            })
+        }
+    }
+
+    /**
+     * Page shortcuts only: also request the head unit's radio audio source when the
+     * shortcut is tapped. Ignored for app shortcuts — the flag is cleared when a slot
+     * is (re)assigned to an app, so it can never fire from an app launcher.
+     */
+    fun setShortcutAudioOn(slot: Int, enabled: Boolean) {
+        updateSettings {
+            copy(shortcuts = shortcuts.toMutableList().also { list ->
+                if (slot in list.indices) list[slot] = list[slot].copy(radioAudioOn = enabled)
             })
         }
     }
@@ -438,6 +540,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateWidgetConfig(page: Int = 0, id: String, spanX: Int, spanY: Int) {
+        if (blockIfLocked()) return
         updateSettings {
             val resized = widgetLayoutFor(page).map { w ->
                 if (w.id == id) w.copy(
@@ -458,15 +561,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun moveWidgetConfig(page: Int = 0, id: String, gridX: Int, gridY: Int) {
+        if (blockIfLocked()) return
         updateSettings {
-            val activeIds = activeWidgetIds()
-            val active   = widgetLayoutFor(page).filter { it.enabled && it.id in activeIds }
-            val inactive = widgetLayoutFor(page).filter { !it.enabled || it.id !in activeIds }
+            val layout  = widgetLayoutFor(page)
+            val moving  = layout.find { it.id == id } ?: return@updateSettings this
+            // The widget being dragged counts as active no matter what its
+            // visibility flag says — otherwise a widget whose id is missing from
+            // activeWidgetIds() (an inactive/hidden widget the user can still see,
+            // e.g. NWD_RADIO before it was allow-listed) silently snaps back on drop.
+            val others    = layout.filter { it.id != id }
+            val activeIds = activeWidgetIds() + id
+            val active    = others.filter { it.enabled && it.id in activeIds } + moving.copy(enabled = true)
+            val inactive  = others.filter { !it.enabled || it.id !in activeIds }
             withWidgetLayout(page, computeWidgetMove(active, id, gridX, gridY) + inactive)
         }
     }
 
     fun addWidget(page: Int = 0, id: String) {
+        if (blockIfLocked()) return
         updateSettings {
             val activeIds = activeWidgetIds()
             var layout    = widgetLayoutFor(page)
@@ -480,6 +592,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 "MAP"           -> 4 to 3
                 "OBD"           -> 2 to 2
                 "NOW_PLAYING"   -> 4 to 2
+                "NWD_RADIO"     -> 4 to 2
+                "RADIO_MINI"    -> 2 to 2
                 "TELEMETRY"     -> 2 to 4
                 "TRIP_TRACKER"  -> 4 to 2
                 "SOUNDBOARD"    -> 4 to 2
@@ -552,6 +666,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeWidget(page: Int = 0, id: String) {
+        if (blockIfLocked()) return
         updateSettings {
             val thisLayout = widgetLayoutFor(page).map { w ->
                 if (w.id == id) w.copy(enabled = false) else w
@@ -564,6 +679,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setWidgetBgColor(page: Int = 0, id: String, color: Long?) {
+        if (blockIfLocked()) return
         updateSettings {
             withWidgetLayout(page, widgetLayoutFor(page).map { w ->
                 if (w.id == id) w.copy(
@@ -575,6 +691,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setWidgetBgMode(page: Int = 0, id: String, mode: WidgetBgMode) {
+        if (blockIfLocked()) return
         updateSettings {
             withWidgetLayout(page, widgetLayoutFor(page).map { w ->
                 if (w.id == id) w.copy(bgMode = mode) else w
@@ -582,9 +699,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Background image for one widget's whole face ("" clears it). */
+    fun setWidgetBgImage(page: Int = 0, id: String, imageUri: String) {
+        if (blockIfLocked()) return
+        updateSettings {
+            withWidgetLayout(page, widgetLayoutFor(page).map { w ->
+                if (w.id == id) w.copy(bgImageUri = imageUri) else w
+            })
+        }
+    }
+
+    /** Bulk background image: applies to every ACTIVE widget on all four pages ("" clears). */
+    fun setAllWidgetsBgImage(imageUri: String) {
+        if (blockIfLocked()) return
+        updateSettings {
+            fun List<WidgetConfig>.applyImage() = map { w ->
+                if (w.enabled) w.copy(bgImageUri = imageUri) else w
+            }
+            copy(
+                widgetLayout       = widgetLayout.applyImage(),
+                homePageAltLayout  = homePageAltLayout.applyImage(),
+                homePageLayout3    = homePageLayout3.applyImage(),
+                homePageLayout4    = homePageLayout4.applyImage()
+            )
+        }
+    }
+
     // Bulk tint: applies a color to every ACTIVE widget on both pages (used by
     // the edit-mode header palette button).
     fun setAllWidgetsBgColor(color: Long?) {
+        if (blockIfLocked()) return
         updateSettings {
             copy(
                 widgetLayout = widgetLayout.map { w ->
@@ -616,6 +760,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setAllWidgetsBgMode(mode: WidgetBgMode) {
+        if (blockIfLocked()) return
         updateSettings {
             copy(
                 widgetLayout = widgetLayout.map { w ->
@@ -635,6 +780,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleWidgetTitle(page: Int = 0, id: String) {
+        if (blockIfLocked()) return
         updateSettings {
             withWidgetLayout(page, widgetLayoutFor(page).map { w ->
                 if (w.id == id) w.copy(showTitle = !w.isTitleVisible) else w
@@ -1488,6 +1634,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
         soundVisualizer.stop()
         locationMgr.stop()
+        nwdRadio.stop()
         radioObserver?.let { getApplication<Application>().contentResolver.unregisterContentObserver(it) }
         radioObserver = null
         statusReceiver?.let {

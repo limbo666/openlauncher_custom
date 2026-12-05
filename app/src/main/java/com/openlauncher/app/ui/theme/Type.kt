@@ -95,6 +95,16 @@ val Sansation    = singleWeight(R.font.sansation)
 val Tektur       = singleWeight(R.font.tektur)
 val Ubuntu       = singleWeight(R.font.ubuntu)
 
+// New user-supplied faces (added with the radio font work)
+val Bitcount      = singleWeight(R.font.bitcount_regular)
+val BitcountSingle = singleWeight(R.font.bitcount_single_regular)
+val Bungee        = singleWeight(R.font.bungee_regular)
+val ChangaOne     = singleWeight(R.font.changa_one_regular)
+val Chango        = singleWeight(R.font.chango_regular)
+val JockeyOne     = singleWeight(R.font.jockey_one_regular)
+val NovaSquare    = singleWeight(R.font.nova_square_regular)
+val Righteous     = singleWeight(R.font.righteous_regular)
+
 val FontAwesomeRegular = FontFamily(
     Font(R.font.fa_regular_400, FontWeight.Normal)
 )
@@ -125,6 +135,14 @@ fun AppFont.toFontFamily(): FontFamily = when (this) {
     AppFont.SANSATION         -> Sansation
     AppFont.TEKTUR            -> Tektur
     AppFont.UBUNTU            -> Ubuntu
+    AppFont.BITCOUNT          -> Bitcount
+    AppFont.BITCOUNT_SINGLE   -> BitcountSingle
+    AppFont.BUNGEE            -> Bungee
+    AppFont.CHANGA_ONE        -> ChangaOne
+    AppFont.CHANGO            -> Chango
+    AppFont.JOCKEY_ONE        -> JockeyOne
+    AppFont.NOVA_SQUARE       -> NovaSquare
+    AppFont.RIGHTEOUS         -> Righteous
 }
 
 fun launcherTypography(bold: Boolean, scale: Float, fontFamily: FontFamily = FontFamily.Default): Typography {

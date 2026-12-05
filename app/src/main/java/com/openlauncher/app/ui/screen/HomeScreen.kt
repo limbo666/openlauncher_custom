@@ -1,6 +1,7 @@
 package com.openlauncher.app.ui.screen
 
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -45,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -59,7 +62,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 import com.openlauncher.app.data.AppSettings
+import com.openlauncher.app.data.AppFont
+import com.openlauncher.app.data.PresetImageMode
+import com.openlauncher.app.data.RadioTuneMode
 import com.openlauncher.app.data.WidgetContent
+import com.openlauncher.app.data.RadioPreset
+import com.openlauncher.app.data.radioPresetsForBand
+import com.openlauncher.app.data.withRadioPresetsForBand
+import com.openlauncher.app.data.RadioMiniSizeOverride
+import com.openlauncher.app.data.radioMiniOverrideFor
+import com.openlauncher.app.data.withRadioMiniOverride
+import com.openlauncher.app.data.radioLogoFolderFor
+import com.openlauncher.app.data.radioLogoModeLabel
 import com.openlauncher.app.data.telegram.TelegramBot
 import com.openlauncher.app.data.ClockStyle
 import com.openlauncher.app.data.WeatherProvider
@@ -76,26 +90,36 @@ import com.openlauncher.app.data.widgetContentFor
 import com.openlauncher.app.model.NowPlayingState
 import com.openlauncher.app.model.WeatherState
 import com.openlauncher.app.ui.components.AppPickerDialog
+import com.openlauncher.app.ui.components.CarDriveLane
 import com.openlauncher.app.ui.components.CarImage
 import com.openlauncher.app.ui.components.tapClickable
 import com.openlauncher.app.ui.theme.LocalDayMode
 import com.openlauncher.app.ui.theme.LocalUiScales
 import com.openlauncher.app.ui.theme.effectiveAccent
 import com.openlauncher.app.ui.theme.surfaceFrom
+import com.openlauncher.app.ui.theme.toFontFamily
 import com.openlauncher.app.ui.widget.*
 import java.util.Calendar
+import java.util.Locale
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.graphics.drawable.toBitmap
 import com.openlauncher.app.model.AppInfo
 import com.openlauncher.app.util.LocationData
 import com.openlauncher.app.util.NetworkSpeedState
+import com.openlauncher.app.util.NwdRadioBridge
 import com.openlauncher.app.util.TapSound
 import com.openlauncher.app.util.formatBitRateShort
+import com.openlauncher.app.util.isNwdRadioSupported
+import org.nwdradio.launcher.RadioState
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,6 +130,12 @@ import com.openlauncher.app.data.GalleryEffect
 import com.openlauncher.app.data.SpectrumStyle
 import com.openlauncher.app.data.withWidgetContent
 import com.openlauncher.app.ui.components.ColorPickerDialog
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 private val WIDGET_RADIUS = RoundedCornerShape(0.dp)
 
@@ -168,7 +198,15 @@ private val ALL_WIDGET_TYPES = listOf(
     WidgetTypeInfo("MAP",           "MAP",           Icons.Default.Map,           "Google map with live position")
 )
 
-private fun canAddWidget(settings: AppSettings, layout: List<WidgetConfig>): Boolean {
+/** Only offered when the NWD tuner gate (Settings → Launcher) is on AND the unit reports the NWD packages. */
+private val NWD_RADIO_WIDGET_TYPE =
+    WidgetTypeInfo("NWD_RADIO", "RADIO", Icons.Default.Radio, "Head-unit FM tuner control")
+
+/** Second radio widget: modular look, size-adaptive 1x1..3x3, shares the same presets/hardware. */
+private val RADIO_MINI_WIDGET_TYPE =
+    WidgetTypeInfo("RADIO_MINI", "RADIO MINI", Icons.Default.Radio, "Compact tuner control")
+
+private fun canAddWidget(settings: AppSettings, layout: List<WidgetConfig>, nwdRadioGate: Boolean = false): Boolean {
     val visibleIds = buildSet {
         if (settings.showClock) add("CLOCK")
         if (settings.showWeather) add("WEATHER")
@@ -186,6 +224,8 @@ private fun canAddWidget(settings: AppSettings, layout: List<WidgetConfig>): Boo
         if (settings.showNetworkSpeed) add("NETWORK_SPEED")
         if (settings.showSpectrum) add("SPECTRUM")
         if (settings.showMap) add("MAP")
+        if (nwdRadioGate) add("NWD_RADIO")
+        if (nwdRadioGate) add("RADIO_MINI")
     }
     val activeWidgets = layout.filter { it.enabled && it.id in visibleIds }
     val occupied = buildSet<Pair<Int, Int>> {
@@ -279,7 +319,12 @@ private fun HomeWidgetGrid(
     glareSweep: Animatable<Float, AnimationVector1D>,
     glareAngle: State<Float>,
     glareEnabled: Boolean,
-    glareIntensity: Float
+    glareIntensity: Float,
+    showNwdRadio: Boolean = false,
+    nwdRadioState: RadioState? = null,
+    nwdRadio: NwdRadioBridge? = null,
+    onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit = {},
+    onEditPreset: (Int) -> Unit = {}
 ) {
         // ── Widget Grid ─────────────────────────────────────────────────────
         BoxWithConstraints(
@@ -314,7 +359,8 @@ private fun HomeWidgetGrid(
                 if (settings.showNetworkSpeed) add("NETWORK_SPEED")
                 if (settings.showSpectrum) add("SPECTRUM")
         if (settings.showMap) add("MAP")
-                if (settings.showMap) add("MAP")
+                if (showNwdRadio) add("NWD_RADIO")
+                if (showNwdRadio) add("RADIO_MINI")
             }
 
             // Keep only visible widgets exactly as configured in settings, allowing explicit resizing to dictate layout
@@ -422,6 +468,8 @@ private fun HomeWidgetGrid(
                     "OBD"           -> "OBD2"
                     "SPECTRUM"      -> "SPECTRUM"
                     "MAP"           -> "MAP"
+                    "NWD_RADIO"     -> "RADIO"
+                    "RADIO_MINI"    -> "RADIO MINI"
                     else            -> w.id
                 }
 
@@ -449,10 +497,17 @@ private fun HomeWidgetGrid(
                     else        -> widgetBg
                 }
 
+                // Radio widget can own its border colour (RADIO SETTINGS → COLOURS),
+                // independent of the tile theme. Drag/edit still win so the handle stays visible.
+                val radioBorder = settings.radioBorderColor
+                    ?.takeIf { w.id == "NWD_RADIO" }
+                    ?.let { Color(it) }
+
                 val effectiveBorder = when {
                     isDragging  -> accent
                     editMode    -> accent.copy(alpha = 0.55f)
                     isGhost     -> Color.Transparent
+                    radioBorder != null -> radioBorder.copy(alpha = 0.85f)
                     isCustomBg  -> Color(w.customBgColor!!).copy(alpha = 0.40f)
                     else        -> widgetBorder
                 }
@@ -503,6 +558,26 @@ private fun HomeWidgetGrid(
                             } else Modifier
                         )
                 ) {
+                    // Optional background image across the whole widget face,
+                    // behind all controls. A scrim keeps content legible.
+                    val bgImage = w.bgImageUri
+                    if (!bgImage.isNullOrEmpty() && !isGhost) {
+                        AsyncImage(
+                            model = bgImage,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    (if (widgetIsLight) Color.White else Color.Black)
+                                        .copy(alpha = 0.35f)
+                                )
+                        )
+                    }
+
                     WidgetContent(
                         widgetId = w.id, content = content, widgetAccent = widgetAccent,
                         widgetDayMode = widgetDayMode, customContentColor = customContentColor,
@@ -513,6 +588,7 @@ private fun HomeWidgetGrid(
                         soundSpectrum = soundSpectrum, soundVisualizerAvailable = soundVisualizerAvailable,
                         soundVisualizerHasSignal = soundVisualizerHasSignal, hardwareRadio = hardwareRadio,
                         isWeatherRefreshing = isWeatherRefreshing, editMode = editMode,
+                        showWidgetTitle = w.isTitleVisible, spanX = w.spanX, spanY = w.spanY,
                         onRefreshWeather = onRefreshWeather, onPlayPause = onPlayPause, onNext = onNext, onPrev = onPrev,
                         onLaunchCarPlay = onLaunchCarPlay, onLaunchAndroidAuto = onLaunchAndroidAuto,
                         onTapNowPlaying = onTapNowPlaying, onLaunchHardwareRadio = onLaunchHardwareRadio,
@@ -526,7 +602,9 @@ private fun HomeWidgetGrid(
                         onToggleMapTraffic = onToggleMapTraffic, onPickAppForSlot = onPickAppForSlot,
                         onOpenQuickActionsConfig = onOpenQuickActionsConfig, onOpenVitalsConfig = onOpenVitalsConfig,
                         onOpenContextMenu = onOpenContextMenu,
-                        obdPickRequested = obdPickRequested, onObdPickHandled = onObdPickHandled
+                        obdPickRequested = obdPickRequested, onObdPickHandled = onObdPickHandled,
+                        nwdRadioState = nwdRadioState, nwdRadio = nwdRadio, onUpdateSettings = onUpdateSettings,
+                        onEditPreset = onEditPreset
                     )
 
                     // Label — hide when album art fills the widget background
@@ -719,6 +797,9 @@ private fun WidgetContent(
     hardwareRadio: com.openlauncher.app.viewmodel.LauncherViewModel.HardwareRadioState?,
     isWeatherRefreshing: Boolean,
     editMode: Boolean,
+    showWidgetTitle: Boolean = false,
+    spanX: Int = 2,
+    spanY: Int = 2,
     onRefreshWeather: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -748,8 +829,23 @@ private fun WidgetContent(
     onOpenVitalsConfig: () -> Unit,
     onOpenContextMenu: (String) -> Unit,
     obdPickRequested: Boolean = false,
-    onObdPickHandled: () -> Unit = {}
+    onObdPickHandled: () -> Unit = {},
+    nwdRadioState: RadioState? = null,
+    nwdRadio: NwdRadioBridge? = null,
+    onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit = {},
+    onEditPreset: (Int) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val logoMode = settings.radioLogoMode
+    val logosEnabled = logoMode != 3
+    val activeLogoFolder = if (logosEnabled) settings.radioLogoFolderFor(logoMode) else ""
+    val logoAreaLabel = radioLogoModeLabel(logoMode)
+    val onCycleLogoArea: () -> Unit = {
+        val next = (logoMode + 1) % 4
+        onUpdateSettings { copy(radioLogoMode = next) }
+        Toast.makeText(context, "Logo area: ${radioLogoModeLabel(next)}", Toast.LENGTH_SHORT).show()
+    }
+
     when (widgetId) {
         "CLOCK" -> ClockWidget(
             style              = content.clockStyle,
@@ -807,7 +903,23 @@ private fun WidgetContent(
             logoDim               = settings.nowPlayingLogoDim,
             artBlend              = settings.nowPlayingArtBlend,
             widgetBackground      = widgetBackground,
-            assignedRadioPackage  = settings.radioPackage
+            assignedRadioPackage  = settings.radioPackage,
+            nwdRadioState         = nwdRadioState,
+            // The embedded tuner owns the RADIO tab automatically as soon as it reports
+            // a live state. Gating this purely on a settings switch meant the tab fell
+            // back to the media-session mirror, which told the driver to "open your
+            // radio app" while the head unit was already playing through the embedded
+            // tuner. The explicit switch still pins it while the service is binding.
+            nwdRadioMode          = settings.nwdRadioEnabled &&
+                (settings.nowPlayingNwdRadio || nwdRadioState != null),
+            onNwdSeekUp           = { nwdRadio?.seekUp() },
+            onNwdSeekDown         = { nwdRadio?.seekDown() },
+            onNwdStepUp           = { nwdRadio?.stepUp() },
+            onNwdStepDown         = { nwdRadio?.stepDown() },
+            onNwdChangeBand       = { nwdRadio?.changeBand() },
+            onNwdSetLocalSeek     = { local -> nwdRadio?.setLocalSeek(local) },
+            onNwdSetAudioSource   = { enable -> nwdRadio?.setAudioSource(enable) },
+            onNwdReturnToFm       = { nwdRadio?.returnToFm() }
         )
         "TELEMETRY" -> TelemetryWidget(
             location           = location,
@@ -945,6 +1057,102 @@ private fun WidgetContent(
             onOpenSettings    = { onOpenContextMenu("MAP") },
             modifier          = Modifier.fillMaxSize()
         )
+        "NWD_RADIO" -> NwdRadioWidget(
+            state               = nwdRadioState,
+            accent              = widgetAccent,
+            isDayMode           = widgetDayMode,
+            customContentColor  = customContentColor,
+            isEditing           = editMode,
+            showPresets         = settings.radioShowPresets,
+            showTuneBar         = settings.radioShowTuneBar,
+            showRds             = settings.radioShowRds,
+            showSeekButtons     = settings.radioShowSeekButtons,
+            showStepButtons     = settings.radioShowStepButtons,
+            hybridTuneButtons   = settings.radioHybridTuneButtons,
+            presetCount         = settings.radioPresetCount,
+            presets             = settings.radioPresetsForBand(nwdRadioState?.band),
+            presetFolderUri     = activeLogoFolder,
+            showPresetLabels    = settings.radioShowPresetLabels,
+            showWidgetTitle     = showWidgetTitle,
+            heroColor           = settings.radioHeroColor?.let { Color(it) },
+            freqColor           = settings.radioFreqColor?.let { Color(it) },
+            presetColor         = settings.radioPresetColor?.let { Color(it) },
+            borderColorOverride = settings.radioBorderColor?.let { Color(it) },
+            heroFont            = settings.radioHeroFont.toFontFamily(),
+            psFont              = settings.radioPsFont.toFontFamily(),
+            rdsFont             = settings.radioRdsFont.toFontFamily(),
+            presetImageMode     = settings.radioPresetImageMode,
+            heroFontScale       = settings.radioHeroFontScale,
+            freqFontScale       = settings.radioFreqFontScale,
+            rdsFontScale        = settings.radioRdsFontScale,
+            heroImageScale      = settings.radioHeroImageScale,
+            showHeroLogoBackground = settings.radioShowHeroLogoBackground,
+            showLogos           = logosEnabled,
+            logoAreaLabel       = logoAreaLabel,
+            onLogoAreaLongPress = onCycleLogoArea,
+            onSeekUp            = { nwdRadio?.seekUp() },
+            onSeekDown          = { nwdRadio?.seekDown() },
+            onStepUp            = { nwdRadio?.stepUp() },
+            onStepDown          = { nwdRadio?.stepDown() },
+            onTune              = { freq -> nwdRadio?.tune(freq) },
+            onReturnToFm        = { nwdRadio?.returnToFm() },
+            onSetLocalSeek      = { local -> nwdRadio?.setLocalSeek(local) },
+            onSetAudioSource    = { enable -> nwdRadio?.setAudioSource(enable) },
+            onChangeBand        = { nwdRadio?.changeBand() },
+            onSaveHardwarePreset    = { slot -> nwdRadio?.savePreset(slot) },
+            onRecallHardwarePreset  = { slot, fallback -> nwdRadio?.recallPreset(slot, fallback) },
+            onEditPreset        = onEditPreset,
+            onUpdateSettings    = onUpdateSettings,
+            modifier            = Modifier.fillMaxSize()
+        )
+        "RADIO_MINI" -> NwdRadioMiniWidget(
+            state               = nwdRadioState,
+            accent              = widgetAccent,
+            isDayMode           = widgetDayMode,
+            customContentColor  = customContentColor,
+            isEditing           = editMode,
+            presets             = settings.radioPresetsForBand(nwdRadioState?.band),
+            presetFolderUri     = activeLogoFolder,
+            presetCount         = settings.radioPresetCount,
+            showPresetLabels    = settings.radioShowPresetLabels,
+            presetImageMode     = settings.radioMiniPresetImageMode,
+            heroFont            = settings.radioMiniHeroFont.toFontFamily(),
+            heroColor           = settings.radioMiniHeroColor?.let { Color(it) },
+            freqColor           = settings.radioMiniFreqColor?.let { Color(it) },
+            presetColor         = settings.radioMiniPresetColor?.let { Color(it) },
+            borderColorOverride = settings.radioMiniBorderColor?.let { Color(it) },
+            showFrequency       = settings.radioMiniShowFrequency,
+            showBand            = settings.radioMiniShowBand,
+            showHero            = settings.radioMiniShowHero,
+            showHeroImage       = settings.radioMiniShowHeroImage,
+            showPresets         = settings.radioMiniShowPresets,
+            showTuneControls    = settings.radioMiniShowTuneControls,
+            showTuneBar         = settings.radioMiniShowTuneBar,
+            showRds             = settings.radioMiniShowRds,
+            heroScale           = settings.radioMiniHeroScale,
+            freqScale           = settings.radioMiniFreqScale,
+            heroImageScale      = settings.radioMiniHeroImageScale,
+            showHeroLogoBackground = settings.radioMiniShowHeroLogoBackground,
+            showLogos           = logosEnabled,
+            logoAreaLabel       = logoAreaLabel,
+            onLogoAreaLongPress = onCycleLogoArea,
+            tuneMode            = settings.radioMiniTuneMode,
+            spanX               = spanX,
+            spanY               = spanY,
+            sizeOverrides       = settings.radioMiniSizeOverrides,
+            onSeekUp            = { nwdRadio?.seekUp() },
+            onSeekDown          = { nwdRadio?.seekDown() },
+            onStepUp            = { nwdRadio?.stepUp() },
+            onStepDown          = { nwdRadio?.stepDown() },
+            onTune              = { freq -> nwdRadio?.tune(freq) },
+            onReturnToFm        = { nwdRadio?.returnToFm() },
+            onEditPreset        = onEditPreset,
+            onSetLocalSeek      = { local -> nwdRadio?.setLocalSeek(local) },
+            onSetAudioSource    = { enable -> nwdRadio?.setAudioSource(enable) },
+            onChangeBand        = { nwdRadio?.changeBand() },
+            onRecallHardwarePreset = { slot, fallback -> nwdRadio?.recallPreset(slot, fallback) },
+            modifier            = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -1003,6 +1211,7 @@ fun HomeScreen(
     onLaunchApp: (String) -> Unit = {},
     onSetWidgetBgColor: (id: String, color: Long?) -> Unit = { _, _ -> },
     onSetWidgetBgMode: (id: String, mode: WidgetBgMode) -> Unit = { _, _ -> },
+    onSetWidgetBgImage: (id: String, imageUri: String) -> Unit = { _, _ -> },
     onSetAppShortcutPackage: (slotIndex: Int, packageName: String) -> Unit = { _, _ -> },
     onToggleDayNight: (() -> Unit)? = null,
     onToggleQuickActionButton: (String) -> Unit = {},
@@ -1029,6 +1238,8 @@ fun HomeScreen(
     onSelectObdAdapter: (address: String, name: String) -> Unit = { _, _ -> },
     carImageUri: String = "",
     carRestingVisible: Boolean = false,
+    carDriving: Boolean = false,
+    onCarDriveDone: () -> Unit = {},
     networkSpeed: NetworkSpeedState = NetworkSpeedState(),
     soundSpectrum: FloatArray = FloatArray(0),
     soundVisualizerAvailable: Boolean = false,
@@ -1037,11 +1248,14 @@ fun HomeScreen(
     profileSwitchedAt: Long = 0L,
     onSetAllWidgetsBgColor: (Long?) -> Unit = { _ -> },
     onSetAllWidgetsBgMode: (WidgetBgMode) -> Unit = { _ -> },
+    onSetAllWidgetsBgImage: (String) -> Unit = { _ -> },
     onSetMapType: (com.openlauncher.app.data.MapType) -> Unit = { _ -> },
     onToggleMapTraffic: () -> Unit = {},
     onSetMapProvider: (MapProvider) -> Unit = { _ -> },
     onSetMapControlScale: (MapControlScale) -> Unit = { _ -> },
     onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit = {},
+    nwdRadioState: RadioState? = null,
+    nwdRadio: NwdRadioBridge? = null,
     modifier: Modifier = Modifier
 ) {
     val accent       = settings.effectiveAccent()
@@ -1096,14 +1310,22 @@ fun HomeScreen(
     var quickActionsConfigOpen by remember { mutableStateOf(false) }
     var vitalsConfigOpen by remember { mutableStateOf(false) }
     var obdMetricsConfigOpen by remember { mutableStateOf(false) }
+    var presetActionIndex by remember { mutableStateOf<Int?>(null) }
     var weatherSettingsOpen by remember { mutableStateOf(false) }
     var mapSettingsOpen by remember { mutableStateOf(false) }
     var spectrumSettingsOpen by remember { mutableStateOf(false) }
     var nowPlayingSettingsOpen by remember { mutableStateOf(false) }
+    var radioSettingsOpen by remember { mutableStateOf(false) }
+    var radioMiniSettingsOpen by remember { mutableStateOf(false) }
     var gallerySettingsOpen by remember { mutableStateOf(false) }
     var obdPickRequested by remember { mutableStateOf(false) }
     var obdImagePickRequested by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    // NWD tuner gate: master switch (Settings → Launcher) AND (device support OR
+    // the hidden debug override, which feeds a simulated tuner for UI inspection).
+    val nwdRadioSupported = remember { isNwdRadioSupported(context) }
+    val showNwdRadio = settings.nwdRadioEnabled && (nwdRadioSupported || settings.nwdRadioDebugMode)
     val obdImagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -1293,7 +1515,7 @@ fun HomeScreen(
                     )
                 }
 
-                if (carImageUri.isNotEmpty() && restingAlpha > 0.01f) {
+                if (carImageUri.isNotEmpty() && !carDriving && restingAlpha > 0.01f) {
                     Spacer(Modifier.width(8.dp))
                     CarImage(
                         carImageUri = carImageUri,
@@ -1303,7 +1525,30 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.weight(1f))
+            // ── Car travel lane ───────────────────────────────────────────────
+            // The resting car above sits at the start of this lane. While driving, the
+            // car runs along the lane at the SAME height, from that steady spot right to
+            // the status icons — instead of the old full-screen sweep that crossed the
+            // middle of the screen (and did it twice).
+            if (carImageUri.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .padding(start = 8.dp)
+                ) {
+                    CarDriveLane(
+                        carImageUri = carImageUri,
+                        active = carDriving,
+                        onDone = onCarDriveDone,
+                        modifier = Modifier.fillMaxSize(),
+                        carWidth = 56.dp,
+                        carHeight = 38.dp
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
 
             // ── Top-right status icons (Bluetooth, Wi-Fi, Data) ───────────────
             if (settings.showStatusIcons) {
@@ -1429,7 +1674,10 @@ fun HomeScreen(
             obdPickRequested = obdPickRequested,
             onObdPickHandled = { obdPickRequested = false },
             glareSweep = glareSweep, glareAngle = glareAngle,
-            glareEnabled = settings.glareEnabled, glareIntensity = settings.glareIntensity
+            glareEnabled = settings.glareEnabled, glareIntensity = settings.glareIntensity,
+            showNwdRadio = showNwdRadio, nwdRadioState = nwdRadioState, nwdRadio = nwdRadio,
+            onUpdateSettings = onUpdateSettings,
+            onEditPreset = { presetActionIndex = it }
         )
     }
 
@@ -1486,6 +1734,8 @@ fun HomeScreen(
             onOpenMapSettings     = { contextMenuId = null; mapSettingsOpen = true },
             onOpenSpectrumSettings = { contextMenuId = null; spectrumSettingsOpen = true },
             onOpenNowPlayingSettings = { contextMenuId = null; nowPlayingSettingsOpen = true },
+            onOpenRadioSettings = { contextMenuId = null; radioSettingsOpen = true },
+            onOpenRadioMiniSettings = { contextMenuId = null; radioMiniSettingsOpen = true },
             onDismiss           = { contextMenuId = null }
         )
     }
@@ -1501,6 +1751,9 @@ fun HomeScreen(
             isDayMode         = isDayMode,
             onSelectColor     = { color -> onSetWidgetBgColor(id, color) },
             onSelectMode      = { mode -> onSetWidgetBgMode(id, mode) },
+            currentImageUri   = cfg?.bgImageUri ?: "",
+            onSelectImage     = { uri -> onSetWidgetBgImage(id, uri) },
+            onClearImage      = { onSetWidgetBgImage(id, "") },
             onDismiss         = { colorPickerWidgetId = null }
         )
     }
@@ -1522,6 +1775,9 @@ fun HomeScreen(
                 onSetAllWidgetsBgMode(mode)
                 allWidgetsColorOpen = false
             },
+            currentImageUri   = representative?.bgImageUri ?: "",
+            onSelectImage     = { uri -> onSetAllWidgetsBgImage(uri) },
+            onClearImage      = { onSetAllWidgetsBgImage("") },
             onDismiss         = { allWidgetsColorOpen = false }
         )
     }
@@ -1640,6 +1896,63 @@ fun HomeScreen(
         )
     }
 
+    // ── NWD Radio Settings Configuration Dialog ───────────────────────────────
+    if (radioSettingsOpen) {
+        NwdRadioSettingsDialog(
+            settings         = settings,
+            liveState        = nwdRadioState,
+            onUpdateSettings = onUpdateSettings,
+            accent           = accent,
+            isDayMode        = isDayMode,
+            onDismiss        = { radioSettingsOpen = false },
+            onSyncBankToHardware = { freqs -> nwdRadio?.syncBankToHardware(freqs) },
+            onSaveHardwarePreset = { slot -> nwdRadio?.savePreset(slot) }
+        )
+    }
+
+    // ── RADIO MINI (modular) Settings ─────────────────────────────────────────
+    if (radioMiniSettingsOpen) {
+        NwdRadioMiniSettingsDialog(
+            settings         = settings,
+            onUpdateSettings = onUpdateSettings,
+            accent           = accent,
+            isDayMode        = isDayMode,
+            onDismiss        = { radioMiniSettingsOpen = false }
+        )
+    }
+
+    // ── Preset long-press: Edit or Replace ────────────────────────────────────
+    presetActionIndex?.let { index ->
+        NwdPresetActionDialog(
+            accent = accent,
+            isDayMode = isDayMode,
+            onEdit = { presetActionIndex = null; radioSettingsOpen = true },
+            onReplace = {
+                val s = nwdRadioState
+                val freq = s?.frequency
+                val band = s?.band
+                if (s != null && s.isFm && freq != null) {
+                    onUpdateSettings {
+                        val padded = (0 until radioPresetCount.coerceAtLeast(1))
+                            .map { radioPresetsForBand(band).getOrNull(it) ?: RadioPreset() }
+                        withRadioPresetsForBand(band, padded.mapIndexed { i, p ->
+                            if (i == index) RadioPreset(
+                                name = s.rdsProgramService?.takeIf { it.isNotBlank() } ?: p.name,
+                                frequency = freq,
+                                imageUri = p.imageUri,
+                                manualName = false
+                            ) else p
+                        })
+                    }
+                    // Slots 1..6 also write the tuner's hardware bank.
+                    if (index < 6) nwdRadio?.savePreset(index + 1)
+                }
+                presetActionIndex = null
+            },
+            onDismiss = { presetActionIndex = null }
+        )
+    }
+
     // ── Weather Fallback Gallery Settings Dialog ──────────────────────────────
     if (gallerySettingsOpen) {
         GalleryFallbackSettingsDialog(
@@ -1675,6 +1988,7 @@ fun HomeScreen(
             layout    = pageLayout,
             accent    = accent,
             isDayMode = isDayMode,
+            showNwdRadio = showNwdRadio,
             onAdd     = { id -> onAddWidget(id) },
             onRemove  = { id -> onRemoveWidget(id) },
             onDismiss = { widgetLibraryOpen = false }
@@ -1767,6 +2081,8 @@ private fun WidgetContextMenu(
     onOpenMapSettings: () -> Unit = {},
     onOpenSpectrumSettings: () -> Unit = {},
     onOpenNowPlayingSettings: () -> Unit = {},
+    onOpenRadioSettings: () -> Unit = {},
+    onOpenRadioMiniSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val menuBg    = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
@@ -2047,6 +2363,26 @@ private fun WidgetContextMenu(
                     isDayMode = isDayMode
                 )
             }
+            if (widgetId == "NWD_RADIO") {
+                HorizontalDivider(color = menuDivider)
+                ContextRow(
+                    label   = "RADIO SETTINGS",
+                    icon    = Icons.Default.Radio,
+                    tint    = accent,
+                    onClick = onOpenRadioSettings,
+                    isDayMode = isDayMode
+                )
+            }
+            if (widgetId == "RADIO_MINI") {
+                HorizontalDivider(color = menuDivider)
+                ContextRow(
+                    label   = "RADIO MINI SETTINGS",
+                    icon    = Icons.Default.Radio,
+                    tint    = accent,
+                    onClick = onOpenRadioMiniSettings,
+                    isDayMode = isDayMode
+                )
+            }
             HorizontalDivider(color = menuDivider)
             ContextRow(
                 label = "REMOVE WIDGET",
@@ -2286,6 +2622,7 @@ private fun WidgetLibraryDialog(
     layout: List<WidgetConfig>,
     accent: Color,
     isDayMode: Boolean,
+    showNwdRadio: Boolean = false,
     onAdd: (String) -> Unit,
     onRemove: (String) -> Unit,
     onDismiss: () -> Unit
@@ -2318,9 +2655,12 @@ private fun WidgetLibraryDialog(
         if (settings.showNetworkSpeed) add("NETWORK_SPEED")
         if (settings.showSpectrum) add("SPECTRUM")
         if (settings.showMap) add("MAP")
+        if (showNwdRadio) add("NWD_RADIO")
+        if (showNwdRadio) add("RADIO_MINI")
     }
 
-    val canAdd = canAddWidget(settings, layout)
+    val canAdd = canAddWidget(settings, layout, showNwdRadio)
+    val libraryTypes = ALL_WIDGET_TYPES + if (showNwdRadio) listOf(NWD_RADIO_WIDGET_TYPE, RADIO_MINI_WIDGET_TYPE) else emptyList()
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -2354,7 +2694,7 @@ private fun WidgetLibraryDialog(
                 verticalArrangement   = Arrangement.spacedBy((6 * us).dp),
                 modifier              = Modifier.weight(1f, fill = false).fillMaxWidth()
             ) {
-                items(ALL_WIDGET_TYPES) { info ->
+                items(libraryTypes) { info ->
                     val isActive = info.id in visibleIds && layout.any { it.id == info.id && it.enabled }
                     WidgetLibraryCard(
                         info     = info,
@@ -2600,6 +2940,9 @@ private fun WidgetColorDialog(
     isDayMode: Boolean,
     onSelectColor: (Long?) -> Unit,
     onSelectMode: (WidgetBgMode) -> Unit,
+    currentImageUri: String = "",
+    onSelectImage: (String) -> Unit = {},
+    onClearImage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
@@ -2613,6 +2956,20 @@ private fun WidgetColorDialog(
     val scales = LocalUiScales.current
     val ts = scales.ts()
     val us = scales.us()
+
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            onSelectImage(it.toString())
+        }
+    }
 
     val presets = listOf(
         Pair("DEFAULT (SMOKE)", null),
@@ -2696,6 +3053,80 @@ private fun WidgetColorDialog(
                         fontSize = (7 * ts).sp,
                         letterSpacing = (0.3f * ts).sp
                     )
+                }
+            }
+
+            Spacer(Modifier.height((8 * us).dp))
+
+            // ── Background image across the whole widget face, behind all controls ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape((6 * us).dp))
+                    .background(if (currentImageUri.isNotEmpty()) effectiveAccent.copy(alpha = 0.12f) else Color.Transparent)
+                    .border(
+                        width = 1.dp,
+                        color = if (currentImageUri.isNotEmpty()) effectiveAccent.copy(alpha = 0.55f) else dialogBorder,
+                        shape = RoundedCornerShape((6 * us).dp)
+                    )
+                    .padding(horizontal = (10 * us).dp, vertical = (8 * us).dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((8 * us).dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size((34 * us).dp)
+                        .clip(RoundedCornerShape((4 * us).dp))
+                        .background(if (isDayMode) Color(0xFFE9ECEF) else Color(0xFF1E1E1E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (currentImageUri.isNotEmpty()) {
+                        AsyncImage(
+                            model = currentImageUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Image, null,
+                            tint = if (isDayMode) Color(0xFF555555) else Color(0xFF888888),
+                            modifier = Modifier.size((16 * us).dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "BACKGROUND IMAGE",
+                        color = if (isDayMode) Color(0xFF111111) else Color(0xFFDDDDDD),
+                        fontSize = (10 * ts).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (1 * ts).sp
+                    )
+                    Text(
+                        if (currentImageUri.isEmpty()) "Full-face image behind all controls"
+                        else "Image set — tap Change to swap",
+                        color = if (isDayMode) Color(0xFF666666) else Color(0xFF777777),
+                        fontSize = (7 * ts).sp,
+                        letterSpacing = (0.3f * ts).sp
+                    )
+                }
+                TextButton(onClick = { imagePicker.launch(arrayOf("image/*")) }) {
+                    Text(
+                        if (currentImageUri.isEmpty()) "Choose" else "Change",
+                        color = effectiveAccent,
+                        fontSize = (10 * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (currentImageUri.isNotEmpty()) {
+                    TextButton(onClick = onClearImage) {
+                        Text(
+                            "Clear",
+                            color = if (isDayMode) Color(0xFF666666) else Color(0xFF777777),
+                            fontSize = (10 * ts).sp
+                        )
+                    }
                 }
             }
 
@@ -4605,6 +5036,44 @@ private fun NowPlayingSettingsDialog(
                     )
                 }
 
+                // NWD tuner takeover — only offered when the NWD tuner is enabled.
+                if (settings.nwdRadioEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape((6 * us).dp))
+                            .background(cardBg)
+                            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+                            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((10 * us).dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Control NWD Radio",
+                                color = textColor,
+                                fontSize = (11 * ts).sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Let the RADIO tab drive the head-unit tuner (frequency, seek/step, band) instead of the media-session mirror",
+                                color = subTextColor,
+                                fontSize = (8.5f * ts).sp
+                            )
+                        }
+                        Switch(
+                            checked = settings.nowPlayingNwdRadio,
+                            onCheckedChange = { on -> onUpdateSettings { copy(nowPlayingNwdRadio = on) } },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = effectiveAccent,
+                                uncheckedThumbColor = subTextColor,
+                                uncheckedTrackColor = if (isDayMode) Color(0xFFE9ECEF) else Color(0xFF222222)
+                            )
+                        )
+                    }
+                }
+
                 // Station change popup (toggle)
                 Row(
                     modifier = Modifier
@@ -4717,6 +5186,1732 @@ private fun NowPlayingSettingsDialog(
             },
             onClear = { onUpdateSettings { copy(radioPackage = "") } },
             onDismiss = { showRadioAppPicker = false }
+        )
+    }
+}
+
+@Composable
+private fun NwdRadioSettingsDialog(
+    settings: AppSettings,
+    liveState: RadioState?,
+    onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit,
+    accent: Color,
+    isDayMode: Boolean,
+    onDismiss: () -> Unit,
+    onSyncBankToHardware: (List<Int>) -> Unit = {},
+    onSaveHardwarePreset: (Int) -> Unit = {}
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+
+    val dialogBg     = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF222222)
+    val cardBg       = if (isDayMode) Color(0xFFF8F9FA) else Color(0xFF181818)
+    val textColor    = if (isDayMode) Color(0xFF111111) else Color(0xFFEEEEEE)
+    val subTextColor = if (isDayMode) Color(0xFF666666) else Color(0xFF888888)
+
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    val context = LocalContext.current
+    val scope   = rememberCoroutineScope()
+
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        uri?.let {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            // Artwork is matched by the FREQUENCY inside each file name at render time
+            // (RadioArtwork.kt), so nothing is assigned by listing order here — the
+            // mapping stays stable when files are added or renamed.
+            onUpdateSettings {
+                when (settings.radioLogoMode.coerceIn(0, 2)) {
+                    1 -> copy(radioPresetFolderUri2 = it.toString())
+                    2 -> copy(radioPresetFolderUri3 = it.toString())
+                    else -> copy(radioPresetFolderUri = it.toString())
+                }
+            }
+        }
+    }
+
+    val currentLogoFolder = settings.radioLogoFolderFor(settings.radioLogoMode)
+    val folderName = remember(currentLogoFolder) {
+        val uriStr = currentLogoFolder
+        if (uriStr.isEmpty()) {
+            "None selected — pick a folder of station images"
+        } else {
+            runCatching {
+                val treeUri = Uri.parse(uriStr)
+                val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                val queried = context.contentResolver.query(
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, docId),
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null, null, null
+                )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                queried?.takeIf { it.isNotBlank() }
+                    ?: docId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Selected folder" }
+            }.getOrNull() ?: "Selected folder"
+        }
+    }
+
+    val liveFmFreq = liveState?.takeIf { it.isFm && it.frequency != null }?.frequency
+    // Presets are edited per FM bank so FM1/FM2/FM3 each keep their own list.
+    val radioBand = liveState?.band ?: 0
+    val paddedPresets = (0 until settings.radioPresetCount.coerceAtLeast(1))
+        .map { settings.radioPresetsForBand(radioBand).getOrNull(it) ?: RadioPreset() }
+
+    // How well the chosen folder lines up with the presets — shown in the Station
+    // Images card so a mismatch (wrong file names) is visible without guesswork.
+    val folderArtwork by produceState(
+        initialValue = emptyList<RadioArtwork>(),
+        currentLogoFolder
+    ) {
+        value = if (currentLogoFolder.isEmpty()) emptyList()
+                else withContext(Dispatchers.IO) {
+                    loadRadioArtwork(context, currentLogoFolder)
+                }
+    }
+    val matchedArtworkCount = remember(folderArtwork, paddedPresets) {
+        paddedPresets.count { preset ->
+            preset.frequency > 0 && matchArtwork(folderArtwork, preset.frequency) != null
+        }
+    }
+    var presetImagePickerIndex by remember { mutableStateOf<Int?>(null) }
+    var colorTarget by remember { mutableStateOf<String?>(null) }
+    var fontTarget by remember { mutableStateOf<String?>(null) }
+    var showPresetOrder by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((16 * us).dp)
+                .widthIn(min = (340 * us).dp, max = (480 * us).dp)
+                .heightIn(max = (560 * us).dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = (12 * us).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "RADIO SETTINGS",
+                        color = if (isDayMode) Color(0xFF333333) else Color(0xFF888888),
+                        fontSize = (11 * ts).sp,
+                        letterSpacing = (1.5f * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "NWD tuner — widget zones & own presets",
+                        color = subTextColor,
+                        fontSize = (9 * ts).sp
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size((24 * us).dp)) {
+                    Icon(Icons.Default.Close, null, tint = if (isDayMode) Color(0xFF666666) else Color(0xFF888888), modifier = Modifier.size((16 * us).dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy((8 * us).dp)
+            ) {
+                NwdToggleCard("Preset Strip", "Station quick-select tiles", settings.radioShowPresets, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowPresets = it) } }
+                NwdToggleCard("Sync Presets Across Profiles", "Share the same stations (FM1/FM2/FM3 + folder + count) between all drivers", settings.radioPresetsShared, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioPresetsShared = it) } }
+                NwdToggleCard("Preset Labels", "Show the station name & frequency on preset logos", settings.radioShowPresetLabels, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowPresetLabels = it) } }
+                NwdToggleCard("Manual Tune Bar", "Drag to tune across the FM band", settings.radioShowTuneBar, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowTuneBar = it) } }
+                NwdToggleCard("RDS Info", "Station name, PTY & radio text", settings.radioShowRds, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowRds = it) } }
+                NwdToggleCard("Seek Buttons", "Jump to the next strong station", settings.radioShowSeekButtons, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowSeekButtons = it) } }
+                NwdToggleCard("Step Buttons", "Fine 0.05 MHz steps", settings.radioShowStepButtons, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowStepButtons = it) } }
+                NwdToggleCard("Hybrid Tune Buttons", "Merge step + seek into one pair — tap to step, hold to seek", settings.radioHybridTuneButtons, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioHybridTuneButtons = it) } }
+                NwdPresetImageModeRow(
+                    current = settings.radioPresetImageMode,
+                    cardBg = cardBg, dialogBorder = dialogBorder,
+                    textColor = textColor, subTextColor = subTextColor,
+                    accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onSelect = { m -> onUpdateSettings { copy(radioPresetImageMode = m) } }
+                )
+
+                // Hero + RDS font pickers (reuse the app font list).
+                NwdFontRow("Hero Font", settings.radioHeroFont, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { fontTarget = "Hero" }
+                NwdFontRow("Station Name (PS) Font", settings.radioPsFont, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { fontTarget = "PS" }
+                NwdFontRow("Radio Text (RT) Font", settings.radioRdsFont, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { fontTarget = "RDS" }
+
+                NwdMiniScaleRow("Hero Size", settings.radioHeroFontScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioHeroFontScale = it) } }
+                NwdMiniScaleRow("Frequency Size", settings.radioFreqFontScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioFreqFontScale = it) } }
+                NwdMiniScaleRow("RDS Text Size", settings.radioRdsFontScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioRdsFontScale = it) } }
+                NwdMiniScaleRow("Hero Logo Size", settings.radioHeroImageScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioHeroImageScale = it) } }
+                NwdToggleCard("Logo in Background", "Draw the station logo large & dimmed behind the controls", settings.radioShowHeroLogoBackground, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioShowHeroLogoBackground = it) } }
+
+                NwdPresetCountRow(
+                    current = settings.radioPresetCount,
+                    cardBg = cardBg, dialogBorder = dialogBorder,
+                    textColor = textColor, subTextColor = subTextColor,
+                    accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onSelect = { v -> onUpdateSettings { copy(radioPresetCount = v) } }
+                )
+
+                // ── Logo area selector ────────────────────────────────────────
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((6 * us).dp))
+                        .background(cardBg)
+                        .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+                        .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp)
+                ) {
+                    Text("Logo Area", color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+                    Text("Which station-image folder (or none) the widgets use", color = subTextColor, fontSize = (8.5f * ts).sp)
+                    Spacer(Modifier.height((8 * us).dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+                        listOf(0 to "Home", 1 to "Area 2", 2 to "Area 3", 3 to "No Logos").forEach { (mode, label) ->
+                            val sel = settings.radioLogoMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape((4 * us).dp))
+                                    .background(if (sel) effectiveAccent else Color.Transparent)
+                                    .border(1.dp, if (sel) effectiveAccent else dialogBorder, RoundedCornerShape((4 * us).dp))
+                                    .clickable { TapSound.play(); onUpdateSettings { copy(radioLogoMode = mode) } }
+                                    .padding(vertical = (7 * us).dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (sel) (if (effectiveAccent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+                                    fontSize = (10 * ts).sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Station image folder for the selected area (hidden in No-logos mode).
+                if (settings.radioLogoMode != 3) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape((6 * us).dp))
+                            .background(cardBg)
+                            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+                            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((6 * us).dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Station Images — ${radioLogoModeLabel(settings.radioLogoMode)}",
+                                color = textColor,
+                                fontSize = (11 * ts).sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = folderName,
+                                color = subTextColor,
+                                fontSize = (8.5f * ts).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Matched by frequency in the file name. Optional subfolders Full / Center / Left hold the preset-button logos; the root holds the hero logo.",
+                                color = subTextColor,
+                                fontSize = (7.5f * ts).sp,
+                                lineHeight = (10 * ts).sp
+                            )
+                            if (currentLogoFolder.isNotEmpty()) {
+                                Text(
+                                    text = "${folderArtwork.size} images · $matchedArtworkCount " +
+                                        "of ${paddedPresets.count { it.frequency > 0 }} tuned presets matched",
+                                    color = subTextColor,
+                                    fontSize = (7.5f * ts).sp,
+                                    lineHeight = (10 * ts).sp
+                                )
+                            }
+                        }
+                        TextButton(onClick = { folderPicker.launch(null) }) {
+                            Text(
+                                if (currentLogoFolder.isEmpty()) "Choose" else "Change",
+                                color = effectiveAccent,
+                                fontSize = (11 * ts).sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (currentLogoFolder.isNotEmpty()) {
+                            TextButton(onClick = {
+                                onUpdateSettings {
+                                    when (settings.radioLogoMode.coerceIn(0, 2)) {
+                                        1 -> copy(radioPresetFolderUri2 = "")
+                                        2 -> copy(radioPresetFolderUri3 = "")
+                                        else -> copy(radioPresetFolderUri = "")
+                                    }
+                                }
+                            }) {
+                                Text("Clear", color = subTextColor, fontSize = (11 * ts).sp)
+                            }
+                        }
+                    }
+                }
+
+                // ── Per-group colours (independent of the widget theme) ────────
+                Text(
+                    text = "COLOURS",
+                    color = subTextColor,
+                    fontSize = (9 * ts).sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (1 * ts).sp
+                )
+                NwdColorRow(
+                    label = "Border", hint = "Widget outline on the home screen",
+                    current = settings.radioBorderColor, fallback = effectiveAccent,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode,
+                    ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Border" },
+                    onClear = { onUpdateSettings { copy(radioBorderColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Station Name", hint = "Hero headline and station artwork name",
+                    current = settings.radioHeroColor, fallback = textColor,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode,
+                    ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Station Name" },
+                    onClear = { onUpdateSettings { copy(radioHeroColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Frequency", hint = "Ruler, readout and preset frequencies",
+                    current = settings.radioFreqColor, fallback = subTextColor,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode,
+                    ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Frequency" },
+                    onClear = { onUpdateSettings { copy(radioFreqColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Presets", hint = "Preset tiles and the tuned highlight",
+                    current = settings.radioPresetColor, fallback = effectiveAccent,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode,
+                    ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Presets" },
+                    onClear = { onUpdateSettings { copy(radioPresetColor = null) } }
+                )
+
+                // Per-preset editor
+                Text(
+                    text = "PRESETS — tap the image square for a station logo, type a name, or long-press a tile in the widget to save the live station",
+                    color = subTextColor,
+                    fontSize = (9 * ts).sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (1 * ts).sp
+                )
+                paddedPresets.forEachIndexed { index, preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape((6 * us).dp))
+                            .background(cardBg)
+                            .border(1.dp, if (preset.frequency > 0 && !isDayMode) effectiveAccent.copy(alpha = 0.45f) else if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+                            .padding(horizontal = (10 * us).dp, vertical = (6 * us).dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((8 * us).dp)
+                    ) {
+                        Text(
+                            "P${index + 1}",
+                            color = if (preset.frequency > 0) effectiveAccent else subTextColor,
+                            fontSize = (10 * ts).sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                        PresetFreqField(
+                            index = index,
+                            preset = preset,
+                            onFreq = { i, fw ->
+                                onUpdateSettings {
+                                    withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { j, p ->
+                                        if (j == i) p.copy(frequency = fw) else p
+                                    })
+                                }
+                            },
+                            subTextColor = subTextColor,
+                            effectiveAccent = effectiveAccent,
+                            ts = ts,
+                            us = us
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size((26 * us).dp)
+                                .clip(RoundedCornerShape((4 * us).dp))
+                                .border(
+                                    1.dp,
+                                    if (presetArtwork(folderArtwork, preset.imageUri, preset.frequency, preset.name) != null) effectiveAccent.copy(alpha = 0.6f)
+                                    else if (isDayMode) Color(0xFFCED4DA) else dialogBorder,
+                                    RoundedCornerShape((4 * us).dp)
+                                )
+                                .clickable { presetImagePickerIndex = index },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val editorArt = presetArtwork(folderArtwork, preset.imageUri, preset.frequency, preset.name)
+                            if (editorArt != null) {
+                                AsyncImage(
+                                    model = editorArt.uri,
+                                    contentDescription = "Preset ${index + 1} image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Image, null,
+                                    tint = subTextColor,
+                                    modifier = Modifier.size((13 * us).dp)
+                                )
+                            }
+                        }
+                        PresetNameField(
+                            index = index,
+                            preset = preset,
+                            onRename = { i, newName ->
+                                onUpdateSettings {
+                                    withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { j, p ->
+                                        if (j == i) p.copy(name = newName, manualName = true) else p
+                                    })
+                                }
+                            },
+                            textColor = textColor,
+                            effectiveAccent = effectiveAccent,
+                            ts = ts,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (liveFmFreq != null) {
+                            TextButton(onClick = {
+                                val freq = liveFmFreq
+                                onUpdateSettings {
+                                    withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { i, p ->
+                                        if (i == index) RadioPreset(
+                                            name = liveState?.rdsProgramService?.takeIf { it.isNotBlank() }
+                                                ?: "%.2f".format(Locale.ROOT, freq / 100.0),
+                                            frequency = freq,
+                                            imageUri = p.imageUri,
+                                            manualName = false
+                                        ) else p
+                                    })
+                                }
+                                // Slots 1..6 are the tuner's own memory bank. Capture
+                                // writes the tile only, so mirror the (already tuned)
+                                // station into the bank too — otherwise the next tap
+                                // recalls the stale hardware frequency instead of the
+                                // one this tile now shows.
+                                if (index < 6) onSaveHardwarePreset(index + 1)
+                            }) {
+                                Text("LIVE", color = effectiveAccent, fontSize = (9 * ts).sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TextButton(onClick = {
+                            onUpdateSettings {
+                                withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { i, p ->
+                                    if (i == index) p.copy(name = "", frequency = 0, imageUri = "", manualName = false) else p
+                                })
+                            }
+                        }) {
+                            Text("CLEAR", color = subTextColor, fontSize = (9 * ts).sp)
+                        }
+                    }
+                }
+
+                // Reorder presets — promote favourites into the first slots (which
+                // later sync to the hardware bank for steering-wheel control).
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((6 * us).dp))
+                        .background(cardBg)
+                        .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+                        .clickable { TapSound.play(); showPresetOrder = true }
+                        .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Reorder Presets", color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+                        Text("Move your favourite stations into the first slots", color = subTextColor, fontSize = (8.5f * ts).sp)
+                    }
+                    Icon(Icons.Default.SwapVert, null, tint = subTextColor, modifier = Modifier.size((18 * us).dp))
+                }
+            }
+
+            Spacer(Modifier.height((14 * us).dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val doneContentColor = if (effectiveAccent.luminance() > 0.5f) Color.Black else Color.White
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape((4 * us).dp))
+                        .background(effectiveAccent)
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = (16 * us).dp, vertical = (8 * us).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "DONE",
+                        color = doneContentColor,
+                        fontSize = (11 * ts).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (1 * ts).sp
+                    )
+                }
+            }
+        }
+    }
+
+    // Per-group colour picker (border / hero / frequency / presets)
+    colorTarget?.let { target ->
+        val seed = when (target) {
+            "Border"       -> settings.radioBorderColor
+            "Station Name" -> settings.radioHeroColor
+            "Frequency"    -> settings.radioFreqColor
+            else           -> settings.radioPresetColor
+        }?.let { Color(it) } ?: accent
+        ColorPickerDialog(
+            title        = "RADIO $target",
+            initialColor = seed,
+            onColorSelected = { picked ->
+                val argb = picked.toArgb()
+                onUpdateSettings {
+                    when (target) {
+                        "Border"       -> copy(radioBorderColor = argb)
+                        "Station Name" -> copy(radioHeroColor = argb)
+                        "Frequency"    -> copy(radioFreqColor = argb)
+                        else           -> copy(radioPresetColor = argb)
+                    }
+                }
+                colorTarget = null
+            },
+            onDismiss = { colorTarget = null }
+        )
+    }
+
+    // Hero / PS / RT font picker.
+    fontTarget?.let { target ->
+        val current = when (target) {
+            "Hero" -> settings.radioHeroFont
+            "PS"   -> settings.radioPsFont
+            else   -> settings.radioRdsFont
+        }
+        FontPickerDialog(
+            current = current,
+            accent = accent,
+            isDayMode = isDayMode,
+            onSelect = { font ->
+                onUpdateSettings {
+                    when (target) {
+                        "Hero" -> copy(radioHeroFont = font)
+                        "PS"   -> copy(radioPsFont = font)
+                        else   -> copy(radioRdsFont = font)
+                    }
+                }
+                fontTarget = null
+            },
+            onDismiss = { fontTarget = null }
+        )
+    }
+
+    // Per-preset station-image picker (grid of the chosen folder's images)
+    presetImagePickerIndex?.let { index ->
+        NwdPresetImagePickerDialog(
+            presetIndex = index,
+            folderUri   = settings.radioPresetFolderUri,
+            currentUri  = paddedPresets.getOrNull(index)?.imageUri.orEmpty(),
+            accent      = accent,
+            isDayMode   = isDayMode,
+            onSelect    = { uri ->
+                onUpdateSettings {
+                    withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { i, p ->
+                        if (i == index) p.copy(imageUri = uri) else p
+                    })
+                }
+                presetImagePickerIndex = null
+            },
+            onClear = {
+                onUpdateSettings {
+                    withRadioPresetsForBand(radioBand, paddedPresets.mapIndexed { i, p ->
+                        if (i == index) p.copy(imageUri = "") else p
+                    })
+                }
+                presetImagePickerIndex = null
+            },
+            onOpenFolder = { folderPicker.launch(null) },
+            onDismiss    = { presetImagePickerIndex = null }
+        )
+    }
+
+    // Reorder the visible presets (promote favourites into the first slots).
+    if (showPresetOrder) {
+        PresetOrderDialog(
+            presets   = paddedPresets,
+            artwork   = folderArtwork,
+            accent    = effectiveAccent,
+            isDayMode = isDayMode,
+            onApply   = { reordered ->
+                onUpdateSettings { withRadioPresetsForBand(radioBand, reordered) }
+                // Mirror the new order into the tuner's current bank so the
+                // steering wheel follows the launcher's order.
+                onSyncBankToHardware(reordered.mapNotNull { it.frequency })
+                showPresetOrder = false
+            },
+            onDismiss = { showPresetOrder = false }
+        )
+    }
+}
+
+@Composable
+private fun PresetOrderDialog(
+    presets: List<RadioPreset>,
+    artwork: List<RadioArtwork>,
+    accent: Color,
+    isDayMode: Boolean,
+    onApply: (List<RadioPreset>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var order by remember(presets) { mutableStateOf(presets) }
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF1E1E1E)
+    val headerColor = if (isDayMode) Color(0xFF495057) else Color(0xFF888888)
+    val rowBg = if (isDayMode) Color(0xFFF8F9FA) else Color(0xFF1A1A1A)
+    val rowBorder = if (isDayMode) Color(0xFFCED4DA) else Color(0xFF282828)
+
+    fun move(from: Int, to: Int) {
+        val next = order.toMutableList()
+        val tmp = next[from]; next[from] = next[to]; next[to] = tmp
+        order = next
+    }
+
+    fun label(p: RadioPreset, index: Int): String {
+        val art = presetArtwork(artwork, p.imageUri, p.frequency, p.name, p.manualName)
+        return art?.stationName?.takeIf { it.isNotBlank() }
+            ?: p.name.takeIf { it.isNotBlank() }
+            ?: if (p.frequency > 0) formatRadioFrequency(p.frequency)
+               else "Preset ${index + 1}"
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((10 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((10 * us).dp))
+                .padding((16 * us).dp)
+                .width((340 * us).dp)
+                .heightIn(max = (520 * us).dp)
+        ) {
+            Text("REORDER PRESETS", color = headerColor, fontSize = (11 * ts).sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (2 * ts).sp,
+                modifier = Modifier.padding(bottom = (4 * us).dp))
+            Text("Move stations up/down — the first slots will later sync to the hardware bank.",
+                color = headerColor, fontSize = (9 * ts).sp,
+                modifier = Modifier.padding(bottom = (12 * us).dp))
+
+            Column(
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy((6 * us).dp)
+            ) {
+                order.forEachIndexed { position, preset ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape((6 * us).dp))
+                            .background(rowBg).border(1.dp, rowBorder, RoundedCornerShape((6 * us).dp))
+                            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${position + 1}", color = accent, fontSize = (10 * ts).sp,
+                            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(end = (10 * us).dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(label(preset, position),
+                                color = if (isDayMode) Color(0xFF222222) else Color(0xFFEEEEEE),
+                                fontSize = (11 * ts).sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (preset.frequency > 0) {
+                                Text(formatRadioFrequency(preset.frequency), color = headerColor, fontSize = (9 * ts).sp)
+                            }
+                        }
+                        Box(Modifier.size((30 * us).dp).clip(RoundedCornerShape((4 * us).dp))
+                            .clickable(enabled = position > 0) { TapSound.play(); move(position, position - 1) }
+                            .background(if (position > 0) accent.copy(alpha = 0.15f) else Color.Transparent),
+                            contentAlignment = Alignment.Center) {
+                            Text("▲", color = if (position > 0) accent else headerColor.copy(alpha = 0.4f), fontSize = (14 * ts).sp)
+                        }
+                        Box(Modifier.size((30 * us).dp).clip(RoundedCornerShape((4 * us).dp))
+                            .clickable(enabled = position < order.lastIndex) { TapSound.play(); move(position, position + 1) }
+                            .background(if (position < order.lastIndex) accent.copy(alpha = 0.15f) else Color.Transparent),
+                            contentAlignment = Alignment.Center) {
+                            Text("▼", color = if (position < order.lastIndex) accent else headerColor.copy(alpha = 0.4f), fontSize = (14 * ts).sp)
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth().padding(top = (14 * us).dp), horizontalArrangement = Arrangement.spacedBy((8 * us).dp)) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp)).background(accent)
+                    .clickable { TapSound.play(); onApply(order) }
+                    .padding(vertical = (11 * us).dp), contentAlignment = Alignment.Center) {
+                    Text("APPLY", color = if (accent.luminance() > 0.5f) Color.Black else Color.White, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (1 * ts).sp)
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape((6 * us).dp))
+                    .border(1.dp, dialogBorder, RoundedCornerShape((6 * us).dp))
+                    .clickable { onDismiss() }.padding(vertical = (11 * us).dp),
+                    contentAlignment = Alignment.Center) {
+                    Text("CANCEL", color = headerColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetFreqField(
+    index: Int,
+    preset: RadioPreset,
+    onFreq: (Int, Int) -> Unit,
+    subTextColor: Color,
+    effectiveAccent: Color,
+    ts: Float,
+    us: Float,
+    modifier: Modifier = Modifier
+) {
+    val display = if (preset.frequency > 0) "%.2f".format(Locale.ROOT, preset.frequency / 100.0) else ""
+    var fieldState by remember(index) { mutableStateOf(TextFieldValue(display, TextRange(display.length))) }
+    var committed by remember(index) { mutableStateOf(display) }
+
+    // External changes (LIVE / CLEAR) refresh the field without disturbing the cursor
+    // while the user is typing.
+    LaunchedEffect(display) {
+        if (display != committed) {
+            fieldState = TextFieldValue(display, TextRange(display.length))
+            committed = display
+        }
+    }
+
+    BasicTextField(
+        value = fieldState,
+        onValueChange = { new ->
+            fieldState = new
+            committed = new.text
+            val fw = parseFreqToFirmware(new.text)
+            if (fw > 0) onFreq(index, fw)
+        },
+        singleLine = true,
+        textStyle = TextStyle(color = subTextColor, fontSize = (9 * ts).sp, fontFamily = FontFamily.Monospace),
+        cursorBrush = SolidColor(effectiveAccent),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier.width((62 * us).dp)
+    )
+}
+
+private fun parseFreqToFirmware(text: String): Int {
+    val clean = text.trim().replace(',', '.')
+    if (clean.isEmpty()) return 0
+    val value = clean.toDoubleOrNull() ?: return 0
+    val fw = (value * 100).roundToInt()
+    return if (fw in 8750..10800) fw else 0
+}
+
+@Composable
+private fun PresetNameField(
+    index: Int,
+    preset: RadioPreset,
+    onRename: (Int, String) -> Unit,
+    textColor: Color,
+    effectiveAccent: Color,
+    ts: Float,
+    modifier: Modifier = Modifier
+) {
+    // Local TextFieldValue keeps the cursor where the user is typing; an external
+    // change (LIVE / CLEAR) refreshes the field via the LaunchedEffect.
+    var fieldState by remember(index) { mutableStateOf(TextFieldValue(preset.name, TextRange(preset.name.length))) }
+    var committed by remember(index) { mutableStateOf(preset.name) }
+
+    LaunchedEffect(preset.name) {
+        if (preset.name != committed) {
+            fieldState = TextFieldValue(preset.name, TextRange(preset.name.length))
+            committed = preset.name
+        }
+    }
+
+    BasicTextField(
+        value = fieldState,
+        onValueChange = { new ->
+            fieldState = new
+            committed = new.text
+            onRename(index, new.text)
+        },
+        singleLine = true,
+        textStyle = TextStyle(
+            color = textColor,
+            fontSize = (11 * ts).sp,
+            fontFamily = FontFamily.Monospace
+        ),
+        cursorBrush = SolidColor(effectiveAccent),
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun NwdRadioMiniSettingsDialog(
+    settings: AppSettings,
+    onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit,
+    accent: Color,
+    isDayMode: Boolean,
+    onDismiss: () -> Unit
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+    val dialogBg     = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF222222)
+    val cardBg       = if (isDayMode) Color(0xFFF8F9FA) else Color(0xFF181818)
+    val textColor    = if (isDayMode) Color(0xFF111111) else Color(0xFFEEEEEE)
+    val subTextColor = if (isDayMode) Color(0xFF666666) else Color(0xFF888888)
+
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    var colorTarget by remember { mutableStateOf<String?>(null) }
+    var fontTarget by remember { mutableStateOf<String?>(null) }
+    var sizeTarget by remember { mutableStateOf<String?>(null) }   // null = auto (global)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((16 * us).dp)
+                .widthIn(min = (340 * us).dp, max = (480 * us).dp)
+                .heightIn(max = (560 * us).dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = (12 * us).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "RADIO MINI SETTINGS",
+                        color = if (isDayMode) Color(0xFF333333) else Color(0xFF888888),
+                        fontSize = (11 * ts).sp,
+                        letterSpacing = (1.5f * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Modular look — shares the RADIO presets",
+                        color = subTextColor,
+                        fontSize = (9 * ts).sp
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size((24 * us).dp)) {
+                    Icon(Icons.Default.Close, null, tint = if (isDayMode) Color(0xFF666666) else Color(0xFF888888), modifier = Modifier.size((16 * us).dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy((8 * us).dp)
+            ) {
+                NwdToggleCard("Frequency", "Big live frequency readout", settings.radioMiniShowFrequency, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowFrequency = it) } }
+                NwdToggleCard("FM Indicator", "Band, stereo, DX/LOC & audio", settings.radioMiniShowBand, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowBand = it) } }
+                NwdToggleCard("Hero Name", "Station name", settings.radioMiniShowHero, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowHero = it) } }
+                NwdToggleCard("Hero Logo", "Station logo (bigger tiles)", settings.radioMiniShowHeroImage, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowHeroImage = it) } }
+                NwdToggleCard("Presets", "Station quick-select tiles", settings.radioMiniShowPresets, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowPresets = it) } }
+                NwdToggleCard("Tune Controls", "Seek / step chevrons", settings.radioMiniShowTuneControls, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowTuneControls = it) } }
+                NwdToggleCard("Tune Bar", "Drag-to-tune ruler", settings.radioMiniShowTuneBar, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowTuneBar = it) } }
+                NwdToggleCard("RDS Text", "Radio text line", settings.radioMiniShowRds, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowRds = it) } }
+
+                NwdMiniTuneModeRow(
+                    settings.radioMiniTuneMode, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us
+                ) { m -> onUpdateSettings { copy(radioMiniTuneMode = m) } }
+
+                NwdMiniScaleRow("Hero Size", settings.radioMiniHeroScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniHeroScale = it) } }
+                NwdMiniScaleRow("Frequency Size", settings.radioMiniFreqScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniFreqScale = it) } }
+                NwdMiniScaleRow("Hero Logo Size", settings.radioMiniHeroImageScale, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniHeroImageScale = it) } }
+                NwdToggleCard("Logo in Background", "Draw the station logo large & dimmed behind the controls", settings.radioMiniShowHeroLogoBackground, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { onUpdateSettings { copy(radioMiniShowHeroLogoBackground = it) } }
+
+                NwdPresetImageModeRow(
+                    current = settings.radioMiniPresetImageMode,
+                    cardBg = cardBg, dialogBorder = dialogBorder,
+                    textColor = textColor, subTextColor = subTextColor,
+                    accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onSelect = { m -> onUpdateSettings { copy(radioMiniPresetImageMode = m) } }
+                )
+
+                // Hero font (mini's own font, defaults to ROBOTO).
+                NwdFontRow("Hero Font", settings.radioMiniHeroFont, cardBg, dialogBorder, textColor, subTextColor, effectiveAccent, isDayMode, ts, us) { fontTarget = "Hero" }
+
+                // ── Colours ──
+                Text("COLOURS", color = subTextColor, fontSize = (9 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (1 * ts).sp)
+                NwdColorRow(
+                    label = "Border", hint = "Widget outline",
+                    current = settings.radioMiniBorderColor, fallback = effectiveAccent,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Border" },
+                    onClear = { onUpdateSettings { copy(radioMiniBorderColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Hero", hint = "Station name",
+                    current = settings.radioMiniHeroColor, fallback = textColor,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Hero" },
+                    onClear = { onUpdateSettings { copy(radioMiniHeroColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Frequency", hint = "Frequency readout & chevrons",
+                    current = settings.radioMiniFreqColor, fallback = effectiveAccent,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Frequency" },
+                    onClear = { onUpdateSettings { copy(radioMiniFreqColor = null) } }
+                )
+                NwdColorRow(
+                    label = "Presets", hint = "Preset tiles & highlight",
+                    current = settings.radioMiniPresetColor, fallback = effectiveAccent,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onOpenPicker = { colorTarget = "Presets" },
+                    onClear = { onUpdateSettings { copy(radioMiniPresetColor = null) } }
+                )
+
+                // ── Size presets ──
+                Text("SIZE PRESETS", color = subTextColor, fontSize = (9 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (1 * ts).sp)
+                NwdMiniSizePicker(
+                    selected = sizeTarget,
+                    cardBg = cardBg, dialogBorder = dialogBorder, textColor = textColor,
+                    subTextColor = subTextColor, accent = effectiveAccent, isDayMode = isDayMode, ts = ts, us = us,
+                    onSelect = { sizeTarget = it }
+                )
+            }
+        }
+    }
+
+    // Mini colour picker.
+    colorTarget?.let { target ->
+        val seed = when (target) {
+            "Border"    -> settings.radioMiniBorderColor
+            "Hero"      -> settings.radioMiniHeroColor
+            "Frequency" -> settings.radioMiniFreqColor
+            else        -> settings.radioMiniPresetColor
+        }?.let { Color(it) } ?: accent
+        ColorPickerDialog(
+            title = "RADIO MINI $target",
+            initialColor = seed,
+            onColorSelected = { picked ->
+                val argb = picked.toArgb()
+                onUpdateSettings {
+                    when (target) {
+                        "Border"    -> copy(radioMiniBorderColor = argb)
+                        "Hero"      -> copy(radioMiniHeroColor = argb)
+                        "Frequency" -> copy(radioMiniFreqColor = argb)
+                        else        -> copy(radioMiniPresetColor = argb)
+                    }
+                }
+                colorTarget = null
+            },
+            onDismiss = { colorTarget = null }
+        )
+    }
+
+    // Mini hero font picker.
+    fontTarget?.let {
+        FontPickerDialog(
+            current = settings.radioMiniHeroFont,
+            accent = accent,
+            isDayMode = isDayMode,
+            onSelect = { font -> onUpdateSettings { copy(radioMiniHeroFont = font) }; fontTarget = null },
+            onDismiss = { fontTarget = null }
+        )
+    }
+
+    // Per-size override editor.
+    sizeTarget?.let { footprint ->
+        NwdMiniSizeOverrideDialog(
+            footprint = footprint,
+            settings = settings,
+            onUpdateSettings = onUpdateSettings,
+            accent = accent,
+            isDayMode = isDayMode,
+            onDismiss = { sizeTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun NwdMiniTuneModeRow(
+    current: RadioTuneMode,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onSelect: (RadioTuneMode) -> Unit
+) {
+    val options = listOf(
+        RadioTuneMode.SEEK_STEP to "Separate",
+        RadioTuneMode.HYBRID to "Hybrid",
+        RadioTuneMode.OFF to "Off"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp)
+    ) {
+        Text("Tune Buttons", color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+        Text("Separate seek+step · one hybrid pair · off", color = subTextColor, fontSize = (8.5f * ts).sp)
+        Spacer(Modifier.height((8 * us).dp))
+        Row(horizontalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+            options.forEach { (mode, label) ->
+                val selected = mode == current
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape((4 * us).dp))
+                        .background(if (selected) accent else Color.Transparent)
+                        .border(1.dp, if (selected) accent else dialogBorder, RoundedCornerShape((4 * us).dp))
+                        .clickable { TapSound.play(); onSelect(mode) }
+                        .padding(vertical = (7 * us).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) (if (accent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+                        fontSize = (10 * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdMiniScaleRow(
+    label: String,
+    value: Float,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+            Text("Font scale", color = subTextColor, fontSize = (8.5f * ts).sp)
+        }
+        Text("%.1fx".format(Locale.ROOT, value), color = textColor, fontSize = (10 * ts).sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+        IconButton(onClick = { TapSound.play(); onChange((value - 0.1f).coerceIn(0.5f, 2.5f)) }, modifier = Modifier.size((28 * us).dp)) {
+            Icon(Icons.Default.Remove, null, tint = accent, modifier = Modifier.size((16 * us).dp))
+        }
+        IconButton(onClick = { TapSound.play(); onChange((value + 0.1f).coerceIn(0.5f, 2.5f)) }, modifier = Modifier.size((28 * us).dp)) {
+            Icon(Icons.Default.Add, null, tint = accent, modifier = Modifier.size((16 * us).dp))
+        }
+    }
+}
+
+@Composable
+private fun RowScope.MiniSizeChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    us: Float,
+    ts: Float,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape((4 * us).dp))
+            .background(if (selected) accent else Color.Transparent)
+            .border(1.dp, if (selected) accent else dialogBorder, RoundedCornerShape((4 * us).dp))
+            .clickable { TapSound.play(); onClick() }
+            .padding(vertical = (7 * us).dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) (if (accent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+            fontSize = (10 * ts).sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun NwdMiniSizePicker(
+    selected: String?,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onSelect: (String?) -> Unit
+) {
+    val sizes = listOf("1x1", "2x1", "3x1", "1x2", "2x2", "3x2", "1x3", "2x3", "3x3")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp)
+    ) {
+        Text("Configure each tile size — Auto uses the toggles above", color = subTextColor, fontSize = (8.5f * ts).sp)
+        Spacer(Modifier.height((8 * us).dp))
+        Column(verticalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+                MiniSizeChip("Auto", selected == null, accent, dialogBorder, textColor, us, ts) { onSelect(null) }
+                sizes.take(4).forEach { s -> MiniSizeChip(s, selected == s, accent, dialogBorder, textColor, us, ts) { onSelect(s) } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+                sizes.drop(4).forEach { s -> MiniSizeChip(s, selected == s, accent, dialogBorder, textColor, us, ts) { onSelect(s) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TriChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    us: Float,
+    ts: Float,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape((4 * us).dp))
+            .background(if (selected) accent else Color.Transparent)
+            .border(1.dp, if (selected) accent else dialogBorder, RoundedCornerShape((4 * us).dp))
+            .clickable { TapSound.play(); onClick() }
+            .padding(vertical = (6 * us).dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) (if (accent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+            fontSize = (9 * ts).sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun NwdMiniTriRow(
+    label: String,
+    value: Boolean?,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onChange: (Boolean?) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((6 * us).dp)
+    ) {
+        Text(label, color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        TriChip("Auto", value == null, accent, dialogBorder, textColor, us, ts) { onChange(null) }
+        TriChip("On", value == true, accent, dialogBorder, textColor, us, ts) { onChange(true) }
+        TriChip("Off", value == false, accent, dialogBorder, textColor, us, ts) { onChange(false) }
+    }
+}
+
+@Composable
+private fun NwdMiniSizeOverrideDialog(
+    footprint: String,
+    settings: AppSettings,
+    onUpdateSettings: (AppSettings.() -> AppSettings) -> Unit,
+    accent: Color,
+    isDayMode: Boolean,
+    onDismiss: () -> Unit
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF222222)
+    val cardBg = if (isDayMode) Color(0xFFF8F9FA) else Color(0xFF181818)
+    val textColor = if (isDayMode) Color(0xFF111111) else Color(0xFFEEEEEE)
+    val subTextColor = if (isDayMode) Color(0xFF666666) else Color(0xFF888888)
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    val ov = settings.radioMiniOverrideFor(footprint)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((16 * us).dp)
+                .widthIn(min = (340 * us).dp, max = (480 * us).dp)
+                .heightIn(max = (560 * us).dp)
+        ) {
+            Row(Modifier.fillMaxWidth().padding(bottom = (12 * us).dp), verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("$footprint LAYOUT", color = if (isDayMode) Color(0xFF333333) else Color(0xFF888888), fontSize = (11 * ts).sp, letterSpacing = (1.5f * ts).sp, fontWeight = FontWeight.Bold)
+                    Text("Auto = use the global toggle / auto-hide", color = subTextColor, fontSize = (9 * ts).sp)
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size((24 * us).dp)) {
+                    Icon(Icons.Default.Close, null, tint = subTextColor, modifier = Modifier.size((16 * us).dp))
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy((8 * us).dp)
+            ) {
+                NwdMiniTriRow("Frequency", ov?.showFrequency, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showFrequency = v)) } }
+                NwdMiniTriRow("FM Indicator", ov?.showBand, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showBand = v)) } }
+                NwdMiniTriRow("Hero Name", ov?.showHero, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showHero = v)) } }
+                NwdMiniTriRow("Hero Logo", ov?.showHeroImage, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showHeroImage = v)) } }
+                NwdMiniTriRow("Presets", ov?.showPresets, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showPresets = v)) } }
+                NwdMiniTriRow("Tune Controls", ov?.showTuneControls, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showTuneControls = v)) } }
+                NwdMiniTriRow("Tune Bar", ov?.showTuneBar, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showTuneBar = v)) } }
+                NwdMiniTriRow("RDS Text", ov?.showRds, cardBg, dialogBorder, textColor, effectiveAccent, isDayMode, ts, us) { v -> onUpdateSettings { withRadioMiniOverride((ov ?: RadioMiniSizeOverride(footprint)).copy(showRds = v)) } }
+                if (ov != null) {
+                    TextButton(
+                        onClick = { onUpdateSettings { withRadioMiniOverride(null) }; onDismiss() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("RESET $footprint TO AUTO", color = Color(0xFFE03131), fontSize = (10 * ts).sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdPresetCountRow(
+    current: Int,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onSelect: (Int) -> Unit
+) {
+    val values = listOf(4, 5, 6, 8, 10, 12)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Preset Count", color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+            Text("4/5/6 on one line · 8/10/12 on two lines", color = subTextColor, fontSize = (8.5f * ts).sp)
+        }
+        values.forEach { v ->
+            val selected = v == current
+            Box(
+                modifier = Modifier
+                    .size((34 * us).dp)
+                    .clip(RoundedCornerShape((4 * us).dp))
+                    .background(if (selected) accent else Color.Transparent)
+                    .border(1.dp, if (selected) accent else dialogBorder, RoundedCornerShape((4 * us).dp))
+                    .clickable { TapSound.play(); onSelect(v) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "$v",
+                    color = if (selected) (if (accent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+                    fontSize = (10 * ts).sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdPresetImageModeRow(
+    current: PresetImageMode,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onSelect: (PresetImageMode) -> Unit
+) {
+    val options = listOf(
+        PresetImageMode.FULL_FACE to "Full",
+        PresetImageMode.CENTER_INSET to "Centre",
+        PresetImageMode.LEFT_THUMB to "Left"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp)
+    ) {
+        Text("Preset Logo Style", color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+        Text("Full-face · centred inset · left thumbnail", color = subTextColor, fontSize = (8.5f * ts).sp)
+        Spacer(Modifier.height((8 * us).dp))
+        Row(horizontalArrangement = Arrangement.spacedBy((6 * us).dp)) {
+            options.forEach { (mode, label) ->
+                val selected = mode == current
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape((4 * us).dp))
+                        .background(if (selected) accent else Color.Transparent)
+                        .border(1.dp, if (selected) accent else dialogBorder, RoundedCornerShape((4 * us).dp))
+                        .clickable { TapSound.play(); onSelect(mode) }
+                        .padding(vertical = (7 * us).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) (if (accent.luminance() > 0.5f) Color.Black else Color.White) else textColor,
+                        fontSize = (10 * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdFontRow(
+    label: String,
+    current: AppFont,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onPick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((8 * us).dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+        }
+        Text(fontDisplayName(current), color = subTextColor, fontSize = (9 * ts).sp, fontFamily = FontFamily.Monospace)
+        TextButton(onClick = onPick) {
+            Text("CHANGE", color = accent, fontSize = (10 * ts).sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun NwdPresetActionDialog(
+    accent: Color,
+    isDayMode: Boolean,
+    onEdit: () -> Unit,
+    onReplace: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF222222)
+    val textColor = if (isDayMode) Color(0xFF111111) else Color(0xFFEEEEEE)
+    val subColor = if (isDayMode) Color(0xFF666666) else Color(0xFF888888)
+
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((16 * us).dp)
+                .width((240 * us).dp)
+        ) {
+            Text("PRESET", color = textColor, fontSize = (13 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (2 * ts).sp)
+            Text("Edit this preset or replace it with the live station.", color = subColor, fontSize = (9 * ts).sp, modifier = Modifier.padding(top = (4 * us).dp, bottom = (14 * us).dp))
+            NwdPresetActionButton("EDIT", "Name, frequency & image", effectiveAccent, textColor, subColor, ts, us, onEdit)
+            Spacer(Modifier.height((8 * us).dp))
+            NwdPresetActionButton("REPLACE", "Save the live station here", effectiveAccent, textColor, subColor, ts, us, onReplace)
+            Spacer(Modifier.height((12 * us).dp))
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                Text("CANCEL", color = subColor, fontSize = (10 * ts).sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdPresetActionButton(
+    label: String,
+    hint: String,
+    accent: Color,
+    textColor: Color,
+    subColor: Color,
+    ts: Float,
+    us: Float,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(accent.copy(alpha = 0.12f))
+            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape((6 * us).dp))
+            .clickable { TapSound.play(); onClick() }
+            .padding(horizontal = (12 * us).dp, vertical = (10 * us).dp)
+    ) {
+        Text(label, color = accent, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold, letterSpacing = (1 * ts).sp)
+        Text(hint, color = subColor, fontSize = (8.5f * ts).sp)
+    }
+}
+
+@Composable
+private fun NwdColorRow(
+    label: String,
+    hint: String,
+    current: Int?,
+    fallback: Color,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    accent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onOpenPicker: () -> Unit,
+    onClear: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((8 * us).dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size((20 * us).dp)
+                .clip(RoundedCornerShape((4 * us).dp))
+                .background((current?.let { Color(it) } ?: fallback).copy(alpha = if (current == null) 0.35f else 1f))
+                .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((4 * us).dp))
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, color = textColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = hint,
+                color = subTextColor,
+                fontSize = (8.5f * ts).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = if (current == null) "THEME" else "#%06X".format(current and 0xFFFFFF),
+            color = if (current == null) subTextColor else textColor,
+            fontSize = (8.5f * ts).sp,
+            fontFamily = FontFamily.Monospace
+        )
+        TextButton(onClick = onOpenPicker) {
+            Text(
+                text = if (current == null) "SET" else "CHANGE",
+                color = accent,
+                fontSize = (10 * ts).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        if (current != null) {
+            TextButton(onClick = onClear) {
+                Text("RESET", color = subTextColor, fontSize = (9 * ts).sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdPresetImagePickerDialog(
+    presetIndex: Int,
+    folderUri: String,
+    currentUri: String,
+    accent: Color,
+    isDayMode: Boolean,
+    onSelect: (String) -> Unit,
+    onClear: () -> Unit,
+    onOpenFolder: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+
+    val dialogBg     = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF222222)
+    val subTextColor = if (isDayMode) Color(0xFF666666) else Color(0xFF888888)
+
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    val context = LocalContext.current
+    val images by produceState<List<Uri>>(emptyList(), folderUri) {
+        value = if (folderUri.isEmpty()) emptyList()
+        else withContext(Dispatchers.IO) { loadRadioFolderImages(context, folderUri) }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((16 * us).dp)
+                .widthIn(min = (320 * us).dp, max = (440 * us).dp)
+                .heightIn(max = (480 * us).dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = (10 * us).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "PRESET ${presetIndex + 1} IMAGE",
+                        color = if (isDayMode) Color(0xFF333333) else Color(0xFF888888),
+                        fontSize = (11 * ts).sp,
+                        letterSpacing = (1.5f * ts).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (folderUri.isEmpty()) "No image folder selected" else "Tap a station logo to assign it",
+                        color = subTextColor,
+                        fontSize = (9 * ts).sp
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size((24 * us).dp)) {
+                    Icon(Icons.Default.Close, null, tint = subTextColor, modifier = Modifier.size((16 * us).dp))
+                }
+            }
+
+            if (folderUri.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((6 * us).dp))
+                        .border(1.dp, effectiveAccent.copy(alpha = 0.6f), RoundedCornerShape((6 * us).dp))
+                        .clickable(onClick = onOpenFolder)
+                        .padding(vertical = (10 * us).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "CHOOSE IMAGE FOLDER",
+                        color = effectiveAccent,
+                        fontSize = (10 * ts).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (1 * ts).sp
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = (64 * us).dp),
+                    horizontalArrangement = Arrangement.spacedBy((6 * us).dp),
+                    verticalArrangement = Arrangement.spacedBy((6 * us).dp),
+                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                ) {
+                    items(images) { image ->
+                        val selected = image.toString() == currentUri
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape((6 * us).dp))
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) effectiveAccent else if (isDayMode) Color(0xFFCED4DA) else dialogBorder,
+                                    shape = RoundedCornerShape((6 * us).dp)
+                                )
+                                .clickable { TapSound.play(); onSelect(image.toString()) }
+                        ) {
+                            AsyncImage(
+                                model = image,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding((3 * us).dp)
+                                        .size((14 * us).dp)
+                                        .clip(CircleShape)
+                                        .background(effectiveAccent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Check, null,
+                                        tint = if (effectiveAccent.luminance() > 0.5f) Color.Black else Color.White,
+                                        modifier = Modifier.size((10 * us).dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (currentUri.isNotEmpty()) {
+                    TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) {
+                        Text("CLEAR IMAGE", color = subTextColor, fontSize = (10 * ts).sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NwdToggleCard(
+    label: String,
+    sub: String,
+    checked: Boolean,
+    cardBg: Color,
+    dialogBorder: Color,
+    textColor: Color,
+    subTextColor: Color,
+    effectiveAccent: Color,
+    isDayMode: Boolean,
+    ts: Float,
+    us: Float,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape((6 * us).dp))
+            .background(cardBg)
+            .border(1.dp, if (isDayMode) Color(0xFFCED4DA) else dialogBorder, RoundedCornerShape((6 * us).dp))
+            .padding(horizontal = (12 * us).dp, vertical = (8 * us).dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((10 * us).dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = textColor,
+                fontSize = (11 * ts).sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = sub,
+                color = subTextColor,
+                fontSize = (8.5f * ts).sp
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = effectiveAccent,
+                uncheckedThumbColor = subTextColor,
+                uncheckedTrackColor = if (isDayMode) Color(0xFFE9ECEF) else Color(0xFF222222)
+            )
         )
     }
 }

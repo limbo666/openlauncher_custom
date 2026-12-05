@@ -253,6 +253,16 @@ Many Android car head units do not use standard Android audio streams for the ph
 
 ---
 
+## Repository layout
+
+- `app/`, `launcher-module/`, `gradle/` — the buildable project.
+- `README.md`, `USER_GUIDE.md`, `AI_DEVELOPMENT_GUIDE.md` — documentation.
+- `SIDEWORK/` — **git-ignored** side work, kept out of the build tree: diagnostics and
+  screenshots, old session logs, vendor reference dumps (`RADIO/`), sound/font source
+  drops (`SFX/`, `new fonts/`), restore points, and onboarding/assessment notes.
+
+---
+
 ## Building & Installing
 
 ### Prerequisites

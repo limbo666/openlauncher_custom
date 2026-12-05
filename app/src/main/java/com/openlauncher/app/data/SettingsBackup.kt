@@ -15,7 +15,11 @@ object SettingsBackup {
     private val VALID_WIDGET_IDS = setOf(
         "CLOCK", "WEATHER", "NOW_PLAYING", "TELEMETRY", "VOLUME",
         "QUICK_ACTIONS", "ALTIMETER", "SPEEDOMETER", "VITALS",
-        "TRIP_TRACKER", "SOUNDBOARD", "APP_SHORTCUTS", "OBD", "NETWORK_SPEED", "SPECTRUM", "MAP"
+        "TRIP_TRACKER", "SOUNDBOARD", "APP_SHORTCUTS", "OBD", "NETWORK_SPEED", "SPECTRUM", "MAP",
+        // Device-gated widgets must still persist: visibility is a runtime UI gate,
+        // never a restore-time filter (else profile switches / backups would silently
+        // delete the radio tile — fixed in 0.9.186).
+        "NWD_RADIO", "RADIO_MINI"
     )
 
     fun encode(settings: AppSettings): String {
@@ -92,7 +96,9 @@ object SettingsBackup {
 
         // Validate widget layouts (both home pages)
         fun sanitizeLayout(layout: List<WidgetConfig>): List<WidgetConfig> =
-            layout.filter { config ->
+            // Gson can leave fields missing from older backups as runtime nulls —
+            // normalise first so copy() below can never throw (migration safety).
+            layout.map { it.sanitized() }.filter { config ->
                 config.id in VALID_WIDGET_IDS &&
                 config.gridX in 0 until GRID_COLS &&
                 config.gridY in 0 until GRID_ROWS &&
@@ -104,9 +110,14 @@ object SettingsBackup {
 
         val sanitizedLayout    = sanitizeLayout(restored.widgetLayout)
         val sanitizedAltLayout = sanitizeLayout(restored.homePageAltLayout)
+        // Pages 2–3 come back from the JSON merge above and must be validated the
+        // same way: reconcileWidgetFlags() below iterates all four layouts, so an
+        // unsanitized old backup (missing newer fields) could NPE on restore.
+        val sanitizedPage3     = sanitizeLayout(restored.homePageLayout3)
+        val sanitizedPage4     = sanitizeLayout(restored.homePageLayout4)
 
         // Sanitize page-1 widget content overrides (guard against null/oversized lists)
-        val safeWidgetContentAlt = restored.widgetContentAlt?.let { alt ->
+        val safeWidgetContentAlt = restored.widgetContentAlt?.sanitized()?.let { alt ->
             alt.copy(
                 vitalsElements       = alt.vitalsElements.orEmpty().ifEmpty { defaultVitalsElements() },
                 obdMetrics           = alt.obdMetrics.orEmpty().filter { it in defaultObdMetrics() }.ifEmpty { defaultObdMetrics() },
@@ -127,7 +138,7 @@ object SettingsBackup {
 
         val safeFloatingActions = restored.floatingPanelActions
             .orEmpty()
-            .filter { it.packageName.isNotBlank() || it.type != FloatingActionType.APP }
+            .filter { a -> (a.type != FloatingActionType.APP) || !a.packageName.isNullOrBlank() }
             .take(4)
             .let { if (it.isEmpty()) defaultFloatingActions() else it }
         val safeFloatingScale = restored.floatingPanelScale.coerceIn(0.5f, 2f)
@@ -152,6 +163,8 @@ object SettingsBackup {
             autoLaunchDelaySec = safeAutoLaunchDelay,
             widgetLayout = if (sanitizedLayout.isNotEmpty()) sanitizedLayout else defaultWidgetLayout(),
             homePageAltLayout = sanitizedAltLayout,
+            homePageLayout3 = sanitizedPage3,
+            homePageLayout4 = sanitizedPage4,
             widgetContentAlt = safeWidgetContentAlt,
             obdMetrics = sanitizedObdMetrics,
             floatingPanelActions = safeFloatingActions,

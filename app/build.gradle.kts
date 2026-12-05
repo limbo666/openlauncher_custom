@@ -61,8 +61,8 @@ android {
         applicationId  = "com.limbo.openlauncher"
         minSdk         = 21
         targetSdk      = 34
-        versionCode    = 179
-        versionName    = "0.9.179"
+        versionCode    = 258
+        versionName    = "0.9.258"
 
         // Google Maps key is NOT stored in the repo. Put it in local.properties
         // (git-ignored) as:  MAPS_API_KEY=AIza...
@@ -146,6 +146,9 @@ androidComponents {
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
+
+    // NWD radio tuner contract + launcher API (device-gated at runtime)
+    implementation(project(":launcher-module"))
 
     // Core
     implementation("androidx.core:core-ktx:1.15.0")

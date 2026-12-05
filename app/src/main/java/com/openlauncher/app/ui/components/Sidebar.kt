@@ -68,6 +68,8 @@ fun Sidebar(
     onShortcutAssignApp: (Int, String) -> Unit,
     onShortcutRemove: (Int) -> Unit,
     onShortcutSetIcon: (Int, DefaultShortcutIcon?) -> Unit,
+    onShortcutSetPage: (Int, Int) -> Unit,
+    onShortcutSetAudioOn: (Int, Boolean) -> Unit = { _, _ -> },
     onReorder: (from: Int, to: Int) -> Unit,
     isHorizontal: Boolean = false,
     modifier: Modifier = Modifier
@@ -87,6 +89,7 @@ fun Sidebar(
     var actionSheetSlot by remember { mutableStateOf<Int?>(null) }
     var iconPickerSlot  by remember { mutableStateOf<Int?>(null) }
     var appPickSlot     by remember { mutableStateOf<Int?>(null) }
+    var pagePickSlot    by remember { mutableStateOf<Int?>(null) }
 
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var dragOffsetPx  by remember { mutableFloatStateOf(0f) }
@@ -122,8 +125,9 @@ fun Sidebar(
                 slotSize        = slotSize,
                 iconScale       = iconScale,
                 onClick         = {
-                    // Empty slots open the unified app picker; assigned slots launch.
-                    if (shortcut.packageName.isEmpty()) appPickSlot = index
+                    // Empty slots open the unified app picker; page shortcuts and
+                    // assigned apps both go through onShortcutClick.
+                    if (shortcut.packageName.isEmpty() && shortcut.pageIndex == null) appPickSlot = index
                     else onShortcutClick(index)
                 },
                 onLongPress     = { actionSheetSlot = index },
@@ -250,6 +254,12 @@ fun Sidebar(
         ShortcutActionDialog(
             accent      = accent,
             hasApp      = hasApp,
+            // The radio-audio side-effect is offered on Screen-jump slots only.
+            isPageShortcut = shortcut?.pageIndex != null,
+            audioOn     = shortcut?.radioAudioOn == true,
+            onToggleAudioOn = {
+                onShortcutSetAudioOn(slot, shortcut?.radioAudioOn != true)
+            },
             onLaunchApp = {
                 actionSheetSlot = null
                 onShortcutClick(slot)
@@ -262,11 +272,29 @@ fun Sidebar(
                 actionSheetSlot = null
                 iconPickerSlot = slot
             },
+            onSwitchScreen = {
+                actionSheetSlot = null
+                pagePickSlot = slot
+            },
             onRemove = {
                 actionSheetSlot = null
                 onShortcutRemove(slot)
             },
             onDismiss = { actionSheetSlot = null }
+        )
+    }
+
+    // ── Screen (page) picker for a shortcut ───────────────────────────────────
+    pagePickSlot?.let { slot ->
+        PagePickerDialog(
+            accent = accent,
+            isDayMode = isDayMode,
+            current = settings.shortcuts.getOrNull(slot)?.pageIndex ?: -1,
+            onPick = { page ->
+                pagePickSlot = null
+                onShortcutSetPage(slot, page)
+            },
+            onDismiss = { pagePickSlot = null }
         )
     }
 
@@ -431,9 +459,13 @@ private fun ShortcutSlot(
 private fun ShortcutActionDialog(
     accent: Color,
     hasApp: Boolean = false,
+    isPageShortcut: Boolean = false,
+    audioOn: Boolean = false,
+    onToggleAudioOn: () -> Unit = {},
     onLaunchApp: () -> Unit = {},
     onChangeApp: () -> Unit,
     onCustomizeIcon: () -> Unit,
+    onSwitchScreen: () -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -467,6 +499,21 @@ private fun ShortcutActionDialog(
             }
             ActionRow(if (hasApp) "CHANGE APP" else "ASSIGN APP", Icons.Default.SwapHoriz, actionTint, onChangeApp)
             HorizontalDivider(color = dividerColor)
+            ActionRow("SWITCH SCREEN", Icons.Default.Dashboard, actionTint, onSwitchScreen)
+            HorizontalDivider(color = dividerColor)
+            if (isPageShortcut) {
+                // Side-effect for this Screen button: also bring the head unit's radio
+                // audio in on the same tap (one tap = screen + sound).
+                ActionRow(
+                    label = "RADIO AUDIO ON",
+                    icon = Icons.Default.VolumeUp,
+                    tint = actionTint,
+                    onClick = onToggleAudioOn,
+                    stateLabel = if (audioOn) "ON" else "OFF",
+                    stateHighlighted = audioOn
+                )
+                HorizontalDivider(color = dividerColor)
+            }
             ActionRow("CUSTOMIZE ICON", Icons.Default.Palette, actionTint, onCustomizeIcon)
             HorizontalDivider(color = dividerColor)
             ActionRow("REMOVE", Icons.Default.Delete, removeTint, onRemove)
@@ -475,10 +522,18 @@ private fun ShortcutActionDialog(
 }
 
 @Composable
-private fun ActionRow(label: String, icon: ImageVector, tint: Color, onClick: () -> Unit) {
+private fun ActionRow(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    stateLabel: String? = null,
+    stateHighlighted: Boolean = false
+) {
     val scales = LocalUiScales.current
     val ts = scales.ts()
     val us = scales.us()
+    val isDayMode = LocalDayMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -489,6 +544,72 @@ private fun ActionRow(label: String, icon: ImageVector, tint: Color, onClick: ()
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size((16 * us).dp))
         Text(label, color = tint, fontSize = (10 * ts).sp, fontWeight = FontWeight.SemiBold, letterSpacing = (1 * ts).sp)
+        if (stateLabel != null) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = stateLabel,
+                color = if (stateHighlighted) tint
+                        else if (isDayMode) Color(0xFF999999) else Color(0xFF666666),
+                fontSize = (9 * ts).sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (1 * ts).sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun PagePickerDialog(
+    accent: Color,
+    isDayMode: Boolean,
+    current: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
+    val effectiveAccent = if (isDayMode && accentLum > 0.65f) Color(0xFF111111)
+                          else if (!isDayMode && accentLum < 0.25f) Color(0xFFEEEEEE)
+                          else accent
+    val dialogBg = if (isDayMode) Color(0xFFFFFFFF) else Color(0xFF111111)
+    val dialogBorder = if (isDayMode) Color(0xFFDDE1E5) else Color(0xFF1E1E1E)
+    val headerColor = if (isDayMode) Color(0xFF495057) else Color(0xFF888888)
+    val scales = LocalUiScales.current
+    val ts = scales.ts()
+    val us = scales.us()
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape((8 * us).dp))
+                .background(dialogBg)
+                .border(1.dp, dialogBorder, RoundedCornerShape((8 * us).dp))
+                .padding((14 * us).dp)
+                .width((240 * us).dp)
+        ) {
+            Text(
+                "SWITCH TO SCREEN",
+                color = headerColor,
+                fontSize = (11 * ts).sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (2 * ts).sp,
+                modifier = Modifier.padding(bottom = (12 * us).dp)
+            )
+            listOf("Screen A", "Screen B", "Screen C", "Screen D").forEachIndexed { i, label ->
+                val selected = i == current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape((6 * us).dp))
+                        .background(if (selected) effectiveAccent.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(1.dp, if (selected) effectiveAccent else Color.Transparent, RoundedCornerShape((6 * us).dp))
+                        .clickable { onPick(i) }
+                        .padding(horizontal = (12 * us).dp, vertical = (11 * us).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, color = if (selected) effectiveAccent else headerColor, fontSize = (11 * ts).sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 

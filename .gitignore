@@ -20,6 +20,7 @@ keystore.properties
 # Private docs — never commit (secrets / removal runbooks)
 DETACH_GOOGLE.md
 SECURITY.md
+AI_DEVELOPMENT_GUIDE.md
 
 # Android Studio / IntelliJ IDEA
 .idea/
@@ -44,3 +45,7 @@ Thumbs.db
 
 # Kotlin
 .kotlin/
+
+# Side work — diagnostics, screenshots, logs, backups, reference material.
+# Kept out of the build tree and out of version control.
+SIDEWORK/
